@@ -1,0 +1,57 @@
+#include <stdio.h>
+#include <string.h>
+#include <ramcast.h>
+
+#define TEST_TAG (RC_TAG_USER_BASE + 42)
+#define BUFFER_SIZE 256
+
+void test_erase_logic() {
+	printf("Testing Erase Logic (Physically wiping memory)...\n");
+
+	/* 1. Test Managed Heap Erase */
+	char *heap_data = (char *)Mem_AllocTagged(BUFFER_SIZE, TEST_TAG);
+	strcpy(heap_data, "SECRET_DATA_DO_NOT_LEAK");
+	printf("  Initial heap data: %s\n", heap_data);
+
+	/* 2. Test Island Erase */
+	mem_island_t island = Mem_CreateIsland("EraseTest", 1024, TEST_TAG);
+	char *island_data = (char *)Mem_IslandAlloc(island, BUFFER_SIZE);
+	strcpy(island_data, "ISLAND_SENSITIVE_INFO");
+	printf("  Initial island data: %s\n", island_data);
+
+	printf("\n  Executing Mem_EraseTag(%d)...\n", TEST_TAG);
+	Mem_EraseTag(TEST_TAG);
+
+	/* Verify heap (Note: reading freed memory is technically UB, 
+	   but we are testing our specific allocator's hard wipe) */
+	int heap_clean = 1;
+	for(int i = 0; i < 32; i++) {
+		if(heap_data[i] != 0) heap_clean = 0;
+	}
+	printf("  Heap memory wiped? %s\n", heap_clean ? "YES ✅" : "NO ❌");
+
+	/* Verify island */
+	int island_clean = 1;
+	for(int i = 0; i < 32; i++) {
+		if(island_data[i] != 0) island_clean = 0;
+	}
+	printf("  Island memory wiped? %s\n", island_clean ? "YES ✅" : "NO ❌");
+	printf("  Island 'used' reset? %s\n", Mem_GetIslandUsed(TEST_TAG) == 0 ? "YES ✅" : "NO ❌");
+
+	if(heap_clean && island_clean) {
+		printf("\nERASE LOGIC VERIFIED! No ghosts remaining.\n");
+	}
+}
+
+int main() {
+	Mem_Init();
+	Mem_InitManagedHeap(1 * 1024 * 1024);
+
+	printf("========== ramcast Erase/Purge Tests ==========\n");
+	test_erase_logic();
+	printf("==============================================\n");
+	
+	printf("\n[Infinite Loop for Log Reading]\n");
+	while(1);
+	return 0;
+}

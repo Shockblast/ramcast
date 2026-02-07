@@ -1,0 +1,51 @@
+# ----------------------------------------------------
+# ramcast - Secure Whitelist .gitignore
+# ----------------------------------------------------
+
+# 1. Ignore EVERYTHING by default
+*
+
+# 2. Allow Directories (so we can traverse them)
+!*/
+
+# 3. Allow Source Code & Headers
+!src/
+!src/**
+!include/
+!include/**
+
+# 4. Allow Build System Configuration (Templates only)
+!Makefile
+!objs.mk
+!config.mk.example
+!config.sh.example
+!ramcast
+
+# 5. Allow Documentation & License
+!README.md
+!LICENSE
+!docs/
+!docs/**
+
+# 6. Allow Tests & Examples
+!tests/
+!tests/*.c
+!examples/
+!examples/*.c
+
+# 7. Don't ignore this file itself
+!.gitignore
+
+# ----------------------------------------------------
+# Explicit Ignores (Double Safety)
+# ----------------------------------------------------
+build/
+elf/
+*.o
+*.a
+*.elf
+*.swp
+*.bak
+*~
+config.mk
+config.sh

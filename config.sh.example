@@ -1,0 +1,33 @@
+#!/bin/bash
+# ==============================================================================
+# ramcast - DEVELOPMENT CONFIGURATION (Example)
+# ==============================================================================
+# This file centralizes all parameters for the development scripts.
+# Copy this to 'config.sh' and modify values to match your environment.
+
+# --- KOSAIO Container Configuration ---
+# Name or ID of the container running the KOS toolchain
+CONTAINER_NAME="KOSAIO"
+
+# Internal path to the project directory inside the container
+# Adjust this to match where you mount ramcast in the container
+PROJECT_DIR="/opt/projects/mcast_restore/ramcast"
+
+# Command to source the KOS environment inside the container
+SOURCE_ENV="source /opt/toolchains/dc/kos/environ.sh"
+
+# --- Build Configuration ---
+# Output files (relative to project root)
+LIB_FILE="libramcast.a"
+BIN_DIR="elf"
+
+# Path to Flycast (using the one from makroncast)
+FLYCAST_BIN="./bin/flycast"
+
+# Build directory
+BUILD_DIR="build"
+
+# --- Debug Configuration ---
+# GDB settings for debugging on emulator
+GDB_HOST="localhost"
+GDB_PORT="3263"

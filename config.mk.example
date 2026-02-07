@@ -1,0 +1,74 @@
+# ------------------------------------------------------ #
+# ramcast - Memory Manager Configuration            #
+# ------------------------------------------------------ #
+
+# --- KOS Environment ---
+# These should be set by your environment or the ./ramcast script
+# If not set, provide an error message
+
+ifndef KOS_BASE
+$(error KOS_BASE is not set. Please source your KOS environment or use the ./ramcast script)
+endif
+
+ifndef KOS_PORTS
+KOS_PORTS := $(KOS_BASE)/../kos-ports
+endif
+
+# --- Hardware Target Selection ---
+# Usage: make RAMCAST_TARGET_HARDWARE=yes for real Dreamcast hardware (enables SQ/Sync)
+RAMCAST_TARGET_HARDWARE := no
+
+# --- Emulator Optimization ---
+# Usage: make RAMCAST_EMU_SQ=yes to force SQ usage on emulator (FAST but no synco)
+RAMCAST_EMU_SQ := no
+
+# --- Debug Options ---
+# Enable debug symbols
+DEBUG := no
+
+# Enable memory guard patterns (canaries)
+WITH_GUARDS := yes
+
+# Enable verbose memory logging
+WITH_MEM_LOGGING := no
+
+# --- Build Directories ---
+BUILD_DIR := build
+SRC_DIR   := src
+INC_DIR   := include
+TEST_DIR  := tests
+
+# --- NOTE: Compiler and Linker Flags ---
+# KOS_CC, KOS_CFLAGS, KOS_LDFLAGS, KOS_LIBS, etc. are defined by:
+#   include $(KOS_BASE)/Makefile.rules
+# in the main Makefile. We don't override them here.
+
+# --- Custom Flags (added to KOS defaults) ---
+CUSTOM_CFLAGS := -I$(INC_DIR)
+
+# Add debug flags if enabled
+ifeq ($(DEBUG),yes)
+	CUSTOM_CFLAGS += -g -DDEBUG
+endif
+
+# Add guard patterns if enabled
+ifeq ($(WITH_GUARDS),yes)
+	CUSTOM_CFLAGS += -DMEM_CANARY_ENABLED
+endif
+
+# Add verbose logging if enabled
+ifeq ($(WITH_MEM_LOGGING),yes)
+	CUSTOM_CFLAGS += -DMEM_VERBOSE_LOGGING
+endif
+
+# --- Hardware Target Selection ---
+# Usage: make RAMCAST_TARGET_HARDWARE=yes for real Dreamcast hardware (enables SQ/Sync)
+ifeq ($(RAMCAST_TARGET_HARDWARE),yes)
+	CUSTOM_CFLAGS += -DRAMCAST_TARGET_HARDWARE
+endif
+
+# --- Custom Libraries (optional) ---
+CUSTOM_LIBS :=
+
+# --- Phony Targets ---
+.PHONY: all clean test

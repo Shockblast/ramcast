@@ -1,0 +1,106 @@
+# ramcast
+**High-Performance Memory Manager for Sega Dreamcast (SH-4)**
+
+`ramcast` is a specialized memory allocator built to squeeze every drop of performance out of the Dreamcast's 16MB/32MB of main RAM. It replaces slow `malloc` calls with blazing-fast **Store Queue (SQ)** burst writes and provides a robust **Island System** for managing game subsystems.
+
+---
+
+## 🚀 Features
+
+- **Store Queue Power**: `Mem_ZeroSQ` and `Mem_CopySQ` utilize the SH-4's 32-byte Write Combine Buffer to maximize bus throughput (**~800 MB/s**).
+- **Island Architecture**: Carve out dedicated memory pools (Islands) for levels, renderers, or audio buffers. Resetting an island is O(1).
+- **Tag System**: Group allocations by `RC_TAG_LEVEL`, `RC_TAG_ENEMY`, etc., and free them all instantly with `Mem_FreeTag()`.
+- **Entity Container**: A high-performance, handle-based entity manager with O(1) removals (Swap-and-Pop) and automatic defragmentation.
+- **Hardware/Emulator Hybrid**:
+	- `RAMCAST_TARGET_HARDWARE=yes`: Unlocks `synco`, `ocbi`, and full SQ performance.
+	- `RAMCAST_TARGET_HARDWARE=no`: Fully compatible with HLE emulators (Flycast) using safe C-standard fallbacks.
+- **Safety First**: Optional canary guards (`0xDEADBEEF`) detect buffer overflows instantly.
+
+![Store Queue Benchmark](docs/sq_bench.png)
+
+
+*Benchmark running on Flycast with `RAMCAST_EMU_SQ=yes` - 187 MB/s throughput!*
+
+---
+
+## � Requirements
+- **KallistiOS (KOS) 2.x**: Installed and configured (`source environ.sh`).
+- **SH-4 Toolchain**: GCC (standard KOS setup).
+
+## �🛠️ Usage
+
+### 1. Installation (KOS Addons)
+To install `ramcast` into your KallistiOS environment:
+
+```bash
+# Clone the repository
+git clone https://github.com/Shockblast/ramcast
+cd ramcast
+
+# Build and Install
+make clean
+make install
+```
+
+This will copy:
+- `libramcast.a` -> `$KOS_BASE/addons/lib/dreamcast/`
+- Headers -> `$KOS_BASE/addons/include/`
+
+### 2. Linking in Your Project
+Add `ramcast` to your project's `Makefile`:
+
+```makefile
+# Add library flag
+KOS_LIBS += -lramcast
+```
+
+### 3. Code Example
+
+```c
+#include <ramcast.h>
+
+int main() {
+		// 1. Initialize the system (Claims all free RAM)
+		Mem_Init();
+
+		// 2. Create an Island for Level Data
+		mem_island_t level_pool = Mem_CreateIsland("Level1", MEM_MB(2), RC_TAG_LEVEL);
+
+		// 3. Allocate form the Island (Lightning Fast!)
+		void *buffer = Mem_IslandAlloc(level_pool, MEM_KB(64));
+
+		// 4. Use Hardware Accelerated Zeroing
+		Mem_ZeroSQ(buffer, MEM_KB(64));
+
+
+		// 5. When level is done, reset instantly (O(1))
+		Mem_ResetIsland(level_pool);
+
+		return 0;
+}
+```
+
+---
+
+## ⚙️ Configuration
+
+You can customize `ramcast` by editing `config.mk` or passing flags to `make`.
+> **Pro Tip**: Copy `config.mk.example` to `config.mk` to override options locally without modifying tracked files.
+
+| Flag                      | Default | Description                                                  |
+| ------------------------- | ------- | ------------------------------------------------------------ |
+| `RAMCAST_TARGET_HARDWARE` | `no`    | Set to `yes` for real Dreamcast hardware (enables SQ/Sync).  |
+| `RAMCAST_EMU_SQ`          | `no`    | Set to `yes` to force SQ speeds on emulator (use with care). |
+| `WITH_GUARDS`             | `yes`   | Enables memory corruption detection (Canaries).              |
+| `DEBUG`                   | `no`    | Builds with `-g` and verbose logging.                        |
+
+---
+
+## 📄 License
+MIT License. Free for use in any Dreamcast project.
+
+**Powering the Makroncast Quake 2 port.**
+
+---
+
+*Generated using AI-assisted pair programming. Validated for SH-4 architectural constraints and KallistiOS integration.*

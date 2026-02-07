@@ -1,0 +1,230 @@
+#!/bin/bash
+# ramcast - Memory Manager Build Tool
+# Core build script for ramcast library development
+
+set -e
+SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
+
+# Ensure config exists
+if [ -f "$SCRIPT_DIR/config.sh" ]; then
+	source "$SCRIPT_DIR/config.sh"
+else
+	echo "Warning: config.sh not found, using defaults"
+fi
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+function print_header() {
+	echo -e "${GREEN}===> $1${NC}"
+}
+
+function print_error() {
+	echo -e "${RED}ERROR: $1${NC}"
+}
+
+function print_warning() {
+	echo -e "${YELLOW}WARNING: $1${NC}"
+}
+
+function print_info() {
+	echo -e "${BLUE}INFO: $1${NC}"
+}
+
+function show_help {
+	echo "ramcast - Memory Library Build Tool"
+	echo "========================================="
+	echo "Usage: ./ramcast [command] [options]"
+	echo ""
+	echo "Build Commands:"
+	echo "  lib              Build library only (libramcast.a)"
+	echo "  test             Build and run tests"
+	echo "  example          Build example demo"
+	echo "  all              Build everything (default)"
+	echo ""
+	echo "Execution Commands:"
+	echo "  run [file.elf]   Run a specific ELF file in Flycast"
+	echo ""
+	echo "Clean Commands:"
+	echo "  clean            Remove all build artifacts"
+	echo "  clean-lib        Remove library only"
+	echo "  clean-test       Remove tests only"
+	echo ""
+	echo "Configuration:"
+	echo "  config           Show current configuration"
+	echo ""
+	echo "Options:"
+	echo "  --debug          Build with debug symbols"
+	echo "  --no-guards      Disable memory guard patterns"
+	echo "  --verbose        Verbose output"
+	echo ""
+	echo "Examples:"
+	echo "  ./ramcast lib                  # Build library"
+	echo "  ./ramcast test --debug         # Build tests with debug"
+	echo "  ./ramcast all --verbose        # Build everything with verbose"
+	echo ""
+}
+
+function show_config {
+	print_header "Current Configuration"
+	echo "KOS_BASE:      ${KOS_BASE:-Not set}"
+	echo "KOS_PORTS:     ${KOS_PORTS:-Not set}"
+	echo "WITH_32MB_RAM: ${WITH_32MB_RAM:-no}"
+	echo "DEBUG:         ${DEBUG:-no}"
+	echo "WITH_GUARDS:   ${WITH_GUARDS:-yes}"
+	echo ""
+}
+
+function run_in_container() {
+	# Execute command inside the container with KOS environment
+	podman exec -it $CONTAINER_NAME bash -c "cd $PROJECT_DIR && $SOURCE_ENV && $*"
+}
+
+function task_lib {
+	print_header "Building libramcast.a..."
+	run_in_container make clean
+	run_in_container make libramcast.a $@
+	print_header "Library built successfully!"
+	run_in_container ls -lh libramcast.a
+}
+
+function task_test {
+	print_header "Building tests..."
+	run_in_container make clean
+	run_in_container make test $@
+	print_header "Tests built! Individual .elf files created in elf/ folder."
+}
+
+function task_example {
+	print_header "Building example..."
+	run_in_container make clean
+	run_in_container make example $@
+	print_header "Example built! Run with: elf/demo.elf"
+}
+
+function task_all {
+	print_header "Building everything..."
+	run_in_container make clean
+	run_in_container make all $@
+	print_header "Build complete! Check the elf/ folder for executables."
+}
+
+function task_clean {
+	print_header "Cleaning all build artifacts..."
+	run_in_container make clean
+	print_header "Clean complete!"
+}
+
+function task_clean_lib {
+	print_header "Cleaning library..."
+	run_in_container rm -f libramcast.a
+	run_in_container rm -rf build/src/
+	print_header "Library cleaned!"
+}
+
+function task_clean_test {
+	print_header "Cleaning tests..."
+	run_in_container rm -rf elf/
+	run_in_container rm -rf build/tests/
+	print_header "Tests cleaned!"
+}
+
+function task_run {
+	TARGET_ELF=$1
+	if [ -z "$TARGET_ELF" ]; then
+		print_error "No ELF file specified. Usage: ./ramcast run [file.elf]"
+		exit 1
+	fi
+	
+	if [ ! -f "$TARGET_ELF" ]; then
+		print_error "File not found: $TARGET_ELF"
+		exit 1
+	fi
+
+	print_header "Launching Flycast: $TARGET_ELF"
+	
+	# Kill existing instances
+	pkill -9 -fi flycast || true
+	sleep 0.5
+	
+	# Run emulator
+	"$FLYCAST_BIN" "$TARGET_ELF"
+}
+
+# Parse command
+CMD=${1:-all}
+shift || true
+
+# Parse options
+MAKE_OPTS=""
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		--debug)
+			MAKE_OPTS="$MAKE_OPTS DEBUG=yes"
+			shift
+			;;
+		--no-guards)
+			MAKE_OPTS="$MAKE_OPTS WITH_GUARDS=no"
+			shift
+			;;
+		--verbose)
+			MAKE_OPTS="$MAKE_OPTS VERBOSE=1"
+			shift
+			;;
+		*)
+			if [ "$CMD" == "run" ]; then
+				# For 'run' command, the first non-option is the ELF file
+				RUN_ELF="$1"
+				shift
+				break
+			else
+				print_error "Unknown option: $1"
+				show_help
+				exit 1
+			fi
+			;;
+	esac
+done
+
+# Execute command
+case "$CMD" in
+	lib)
+		task_lib $MAKE_OPTS
+		;;
+	test)
+		task_test $MAKE_OPTS
+		;;
+	example)
+		task_example $MAKE_OPTS
+		;;
+	all)
+		task_all $MAKE_OPTS
+		;;
+	clean)
+		task_clean
+		;;
+	clean-lib)
+		task_clean_lib
+		;;
+	clean-test)
+		task_clean_test
+		;;
+	run)
+		task_run $RUN_ELF
+		;;
+	config)
+		show_config
+		;;
+	help|--help|-h)
+		show_help
+		;;
+	*)
+		print_error "Unknown command: $CMD"
+		show_help
+		exit 1
+		;;
+esac

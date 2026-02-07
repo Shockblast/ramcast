@@ -1,0 +1,88 @@
+#ifndef RAMCAST_SH4_H
+#define RAMCAST_SH4_H
+
+#include <stdint.h>
+
+/* Compiler attributes for optimization */
+#define MEM_ATTR_MALLOC         __attribute__((__malloc__))
+#define MEM_ATTR_RETURNS_NONNULL __attribute__((returns_nonnull))
+#define MEM_ATTR_WARN_UNUSED    __attribute__((warn_unused_result))
+#define MEM_ATTR_INLINE         __always_inline
+#define MEM_ATTR_NORETURN       __attribute__((noreturn))
+#define MEM_ATTR_HOT            __attribute__((hot))
+#define MEM_ATTR_COLD           __attribute__((cold))
+#define MEM_ATTR_PURE           __attribute__((pure))
+#define MEM_ATTR_CONST          __attribute__((const))
+
+/* Alignment attributes */
+#define MEM_ALIGNAS_SIZE(SIZE)  __attribute__((__aligned__(SIZE)))
+#define MEM_ALIGNAS_TYPE(TYPE)  __attribute__((__aligned__(__alignof__(TYPE))))
+
+/* Branch prediction hints */
+#define MEM_LIKELY(x)   __builtin_expect(!!(x), 1)
+#define MEM_UNLIKELY(x) __builtin_expect(!!(x), 0)
+
+/* SH-4 hardware intrinsics */
+#define SH4_SQ_BASE         0xe0000000
+#define SH4_SQ0             0xe0000000
+#define SH4_SQ1             0xe0000020
+#define SH4_QACR0           (*(volatile uint32_t *)0xff000038)
+#define SH4_QACR1           (*(volatile uint32_t *)0xff00003c)
+
+/* QACR Area mapping: 0x11 maps SQ to Area 3 (Main RAM at physical 0x0c000000) */
+#define SH4_QACR_AREA_RAM   0x11
+
+static MEM_ATTR_INLINE void ram_pref(const void *addr) {
+	__asm__ __volatile__("pref @%0" : : "r" (addr));
+}
+
+/**
+ * Flush a Store Queue to memory.
+ * addr must be the destination address in RAM.
+ */
+static MEM_ATTR_INLINE void ram_sq_flush(const void *addr) {
+	__asm__ __volatile__("pref @%0" : : "r" ((uint32_t)SH4_SQ_BASE | ((uintptr_t)addr & 0x03ffffc0)) : "memory");
+}
+
+/**
+ * Invalidate a range of the operand cache.
+ * Forces the CPU to re-read data from RAM.
+ */
+static MEM_ATTR_INLINE void ram_cache_inval(void *start, size_t size) {
+	uint32_t addr = (uint32_t)start & ~31;
+	size_t count = (size + 31) >> 5;
+
+	while (count--) {
+		__asm__ __volatile__("ocbi @%0" : : "r" (addr));
+		addr += 32;
+	}
+}
+
+/* Memory barriers */
+#define MEM_COMPILER_BARRIER() __asm__ __volatile__("" ::: "memory")
+
+#ifdef RAMCAST_TARGET_HARDWARE
+	/* Real Hardware: Full Sync */
+	#define MEM_BARRIER()          __asm__ __volatile__("synco" ::: "memory")
+	#define SH4_SYNCO()            __asm__ __volatile__("synco" ::: "memory")
+#else
+	/* Emulator Safe: Compiler barrier only */
+	#define MEM_BARRIER()          MEM_COMPILER_BARRIER()
+	#define SH4_SYNCO()            MEM_COMPILER_BARRIER()
+#endif
+
+/* Physical to P2 (Uncached) mapping: Adds 0xA0000000 to the physical address */
+#define MEM_P2_MASK            0xA0000000
+#define MEM_PHYS_TO_P2(addr)   ((void *)((uintptr_t)(addr) | MEM_P2_MASK))
+
+/* Alignment helpers */
+#define MEM_IS_ALIGNED(ptr, align) \
+	(((uintptr_t)(ptr) & ((align) - 1)) == 0)
+
+#define MEM_ALIGN_UP(ptr, align) \
+	((void *)(((uintptr_t)(ptr) + ((align) - 1)) & ~((align) - 1)))
+
+#define MEM_ALIGN_SIZE(size, align) \
+	(((size) + ((align) - 1)) & ~((align) - 1))
+
+#endif /* RAMCAST_SH4_H */
