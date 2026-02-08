@@ -32,6 +32,7 @@ void run_sq_stress_test() {
 	for(int i = 0; i < trap_iterations; i++) {
 		Mem_Zero(buffer, 32); /* Standard memset */
 		sink = *ptr;          /* Read immediately */
+		(void)sink;           /* Silence 'unused but set' warning */
 	}
 	end = timer_ns_gettime64();
 	uint64_t time_std = end - start;
@@ -42,16 +43,43 @@ void run_sq_stress_test() {
 	for(int i = 0; i < trap_iterations; i++) {
 		Mem_ZeroSQ(buffer, 32); /* SQ Write */
 		sink = *ptr;            /* Read immediately */
+		(void)sink;             /* Silence 'unused but set' warning */
 	}
 	end = timer_ns_gettime64();
 	uint64_t time_sq = end - start;
 	printf("  SQ Zero + Read:       %llu ns\n", time_sq);
 	
 	if (time_std > 0) {
-		printf("  Efficiency ratio: %.2fx (relative to standard)\n", (float)time_sq / (float)time_std);
+		printf("  Stall factor:         %.2fx slower (Normal for SQ immediate read)\n", (float)time_sq / (float)time_std);
 	}
 
-	printf("\n[Analysis: If 'SQ Zero + Read' is significantly slower, it proves the SQ->RAM->CPU stall]\n");
+	printf("\n--- SQ Efficiency Test: 4KB Blocks (1,000 iterations) ---\n");
+	const int efficiency_iterations = 1000;
+	const size_t block_size = 4096;
+
+	/* Standard Zero */
+	start = timer_ns_gettime64();
+	for(int i = 0; i < efficiency_iterations; i++) {
+		Mem_Zero(buffer, block_size);
+	}
+	end = timer_ns_gettime64();
+	uint64_t eff_std = end - start;
+	printf("  Standard 4KB Zero: %llu ns\n", eff_std);
+
+	/* SQ Zero */
+	start = timer_ns_gettime64();
+	for(int i = 0; i < efficiency_iterations; i++) {
+		Mem_ZeroSQ(buffer, block_size);
+	}
+	end = timer_ns_gettime64();
+	uint64_t eff_sq = end - start;
+	printf("  SQ 4KB Zero:       %llu ns\n", eff_sq);
+
+	if (eff_sq > 0) {
+		printf("  Actual Gain:       %.2fx Faster\n", (float)eff_std / (float)eff_sq);
+	}
+
+	printf("\n[Analysis: Larger blocks dilute the QACR overhead, showing the true SQ throughput]\n");
 
 	Mem_Free(buffer);
 }

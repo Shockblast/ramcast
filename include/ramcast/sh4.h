@@ -29,8 +29,11 @@
 #define SH4_QACR0           (*(volatile uint32_t *)0xff000038)
 #define SH4_QACR1           (*(volatile uint32_t *)0xff00003c)
 
-/* QACR Area mapping: 0x11 maps SQ to Area 3 (Main RAM at physical 0x0c000000) */
-#define SH4_QACR_AREA_RAM   0x11
+/* QACR Area mapping: 0x0C maps SQ to Area 3 (Main RAM at physical 0x0c000000) */
+#define SH4_QACR_AREA_RAM   0x0C
+
+/* Store Queue Address Mask: Bits [25:5] are used to map to the SQ area */
+#define SH4_SQ_ADDR_MASK    0x03ffffe0
 
 static MEM_ATTR_INLINE void ram_pref(const void *addr) {
 	__asm__ __volatile__("pref @%0" : : "r" (addr));
@@ -41,7 +44,7 @@ static MEM_ATTR_INLINE void ram_pref(const void *addr) {
  * addr must be the destination address in RAM.
  */
 static MEM_ATTR_INLINE void ram_sq_flush(const void *addr) {
-	__asm__ __volatile__("pref @%0" : : "r" ((uint32_t)SH4_SQ_BASE | ((uintptr_t)addr & 0x03ffffc0)) : "memory");
+	__asm__ __volatile__("pref @%0" : : "r" ((uint32_t)SH4_SQ_BASE | ((uintptr_t)addr & SH4_SQ_ADDR_MASK)) : "memory");
 }
 
 /**
@@ -61,12 +64,12 @@ static MEM_ATTR_INLINE void ram_cache_inval(void *start, size_t size) {
 /* Memory barriers */
 #define MEM_COMPILER_BARRIER() __asm__ __volatile__("" ::: "memory")
 
-#ifdef RAMCAST_TARGET_HARDWARE
+#ifdef RAMCAST_USE_SYNCO
 	/* Real Hardware: Full Sync */
 	#define MEM_BARRIER()          __asm__ __volatile__("synco" ::: "memory")
 	#define SH4_SYNCO()            __asm__ __volatile__("synco" ::: "memory")
 #else
-	/* Emulator Safe: Compiler barrier only */
+	/* Emulator / Software: Compiler barrier only */
 	#define MEM_BARRIER()          MEM_COMPILER_BARRIER()
 	#define SH4_SYNCO()            MEM_COMPILER_BARRIER()
 #endif

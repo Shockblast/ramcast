@@ -45,6 +45,7 @@ function show_help {
 	echo "  test             Build and run tests"
 	echo "  example          Build example demo"
 	echo "  all              Build everything (default)"
+	echo "  install          Install as KOS addon"
 	echo ""
 	echo "Execution Commands:"
 	echo "  run [file.elf]   Run a specific ELF file in Flycast"
@@ -111,6 +112,12 @@ function task_all {
 	run_in_container make clean
 	run_in_container make all $@
 	print_header "Build complete! Check the elf/ folder for executables."
+}
+
+function task_install {
+	print_header "Installing ramcast as KOS addon..."
+	run_in_container make install $@
+	print_header "Installation complete!"
 }
 
 function task_clean {
@@ -203,6 +210,9 @@ case "$CMD" in
 		;;
 	all)
 		task_all $MAKE_OPTS
+		;;
+	install)
+		task_install $MAKE_OPTS
 		;;
 	clean)
 		task_clean

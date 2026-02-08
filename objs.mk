@@ -24,7 +24,8 @@ TEST_SRCS := \
 	tests/test_sq_bench.c \
 	tests/test_sq_stress.c \
 	tests/test_erase.c \
-	tests/test_assets.c
+	tests/test_assets.c \
+	tests/test_external_pressure.c
 
 # Example source files
 EXAMPLE_OBJS := \

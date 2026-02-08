@@ -7,6 +7,18 @@
 # Include user configuration
 include config.mk
 
+# Verbosity control
+ifeq ($(VERBOSE),1)
+  Q :=
+else
+  Q := @
+endif
+
+# Pretty print helper
+define print_cmd
+  @echo "  $(1)	$(2)"
+endef
+
 # Include object definitions
 include objs.mk
 
@@ -16,68 +28,117 @@ include $(KOS_BASE)/Makefile.rules
 # --- Directories ---
 BIN_DIR   := elf
 
-TARGET_LIB = libramcast.a
+# --- Libraries ---
+TARGET_LIB     = libramcast.a
+TARGET_LIB_EMU = libramcast_emu.a
+TARGET_LIB_STD = libramcast_std.a
 TARGET_EXAMPLE = $(BIN_DIR)/demo.elf
 
-# When make is invoked by "make VERBOSE=1" print commands
-ifdef VERBOSE
-Q :=
-else
-Q := @
-endif
+# --- Object Directories ---
+BUILD_HW  := $(BUILD_DIR)/hw
+BUILD_EMU := $(BUILD_DIR)/emu
+BUILD_STD := $(BUILD_DIR)/std
 
-# ------------------------------------------------------ #
-# Build Flags                                            #
-# ------------------------------------------------------ #
+# Define objects for all versions
+OBJS_HW  := $(addprefix $(BUILD_HW)/,$(LIB_OBJS))
+OBJS_EMU := $(addprefix $(BUILD_EMU)/,$(LIB_OBJS))
+OBJS_STD := $(addprefix $(BUILD_STD)/,$(LIB_OBJS))
 
 # Combine KOS flags with our custom flags
-ALL_CFLAGS = $(KOS_CFLAGS) $(CUSTOM_CFLAGS) -I$(INC_DIR)
+ALL_CFLAGS = -I$(INC_DIR) $(KOS_CFLAGS) $(CUSTOM_CFLAGS)
 ALL_LDFLAGS = $(KOS_LDFLAGS)
 ALL_LIBS = $(CUSTOM_LIBS) $(KOS_LIBS)
+
+# Flags for Hardware Version
+HW_CFLAGS  = $(ALL_CFLAGS) -DRAMCAST_USE_SYNCO -DRAMCAST_USE_SQ
+# Flags for Emulator Version
+EMU_CFLAGS = $(ALL_CFLAGS) -DRAMCAST_USE_SQ -URAMCAST_USE_SYNCO
+# Flags for Standard Version
+STD_CFLAGS = $(ALL_CFLAGS) -URAMCAST_USE_SQ -URAMCAST_USE_SYNCO
 
 # ------------------------------------------------------ #
 # Build Rules                                            #
 # ------------------------------------------------------ #
 
 # Default target
-all: $(TARGET_LIB) test example
+all: $(TARGET_LIB) $(TARGET_LIB_EMU) $(TARGET_LIB_STD) test example
 
-# Build library
-$(TARGET_LIB): $(addprefix $(BUILD_DIR)/,$(LIB_OBJS))
-	${Q}echo "====> Creating library: $@"
-	${Q}mkdir -p $(dir $@)
-	${Q}$(KOS_AR) rcs $@ $^
-	${Q}echo "Library created successfully!"
+# Hardware Library
+$(TARGET_LIB): $(OBJS_HW)
+	$(call print_cmd,AR[HW],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_AR) rcs $@ $^
+
+# Emulator Library
+$(TARGET_LIB_EMU): $(OBJS_EMU)
+	$(call print_cmd,AR[EMU],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_AR) rcs $@ $^
+
+# Standard Library
+$(TARGET_LIB_STD): $(OBJS_STD)
+	$(call print_cmd,AR[STD],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_AR) rcs $@ $^
 
 # Build tests
+# (Default to the library specified in config.mk via TARGET_SEL)
+ifeq ($(RAMCAST_TARGET),hardware)
+TARGET_LINK_LIB = $(TARGET_LIB)
+TEST_CFLAGS     = -DRAMCAST_USE_SQ -DRAMCAST_USE_SYNCO
+else ifeq ($(RAMCAST_TARGET),emulator)
+TARGET_LINK_LIB = $(TARGET_LIB_EMU)
+TEST_CFLAGS     = -DRAMCAST_USE_SQ
+else
+TARGET_LINK_LIB = $(TARGET_LIB_STD)
+TEST_CFLAGS     =
+endif
+
 TEST_BINS = $(patsubst tests/%.c,$(BIN_DIR)/%.elf,$(TEST_SRCS))
 
-test: $(TARGET_LIB) $(TEST_BINS)
+test: $(TARGET_LIB) $(TARGET_LIB_EMU) $(TARGET_LIB_STD) $(TEST_BINS)
 
-$(BIN_DIR)/%.elf: $(BUILD_DIR)/tests/%.o $(TARGET_LIB)
-	${Q}echo "====> Linking test: $@"
-	${Q}mkdir -p $(dir $@)
-	${Q}$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_LIB) $(ALL_LIBS)
-	${Q}echo "Test $@ created!"
+$(BIN_DIR)/%.elf: $(BUILD_DIR)/tests/%.o $(TARGET_LINK_LIB)
+	$(call print_cmd,LD[TEST],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_LINK_LIB) $(ALL_LIBS)
 
 # Build example
 example: $(TARGET_EXAMPLE)
 
-$(TARGET_EXAMPLE): $(TARGET_LIB) $(addprefix $(BUILD_DIR)/,$(EXAMPLE_OBJS))
-	${Q}echo "====> Linking example: $@"
-	${Q}mkdir -p $(dir $@)
-	${Q}$(KOS_CC) $(ALL_LDFLAGS) -o $@ $(addprefix $(BUILD_DIR)/,$(EXAMPLE_OBJS)) $(TARGET_LIB) $(ALL_LIBS)
-	${Q}echo "Example executable created!"
+$(TARGET_EXAMPLE): $(TARGET_LINK_LIB) $(addprefix $(BUILD_DIR)/,$(EXAMPLE_OBJS))
+	$(call print_cmd,LD[EX],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $(addprefix $(BUILD_DIR)/,$(EXAMPLE_OBJS)) $(TARGET_LINK_LIB) $(ALL_LIBS)
 
-# Compile source files
+# Compile rules for HW version
+$(BUILD_HW)/%.o: %.c
+	$(call print_cmd,CC[HW],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) -c $(HW_CFLAGS) -MMD -MP -o $@ $<
+
+# Compile rules for EMU version
+$(BUILD_EMU)/%.o: %.c
+	$(call print_cmd,CC[EMU],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) -c $(EMU_CFLAGS) -MMD -MP -o $@ $<
+
+# Compile rules for STD version
+$(BUILD_STD)/%.o: %.c
+	$(call print_cmd,CC[STD],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) -c $(STD_CFLAGS) -MMD -MP -o $@ $<
+
+# General rules for tests and examples
 $(BUILD_DIR)/%.o: %.c
-	${Q}echo "====> Compiling: $<"
-	${Q}mkdir -p $(dir $@)
-	${Q}$(KOS_CC) -c $(ALL_CFLAGS) -MMD -MP -o $@ $<
+	$(call print_cmd,CC,$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) -c $(ALL_CFLAGS) $(TEST_CFLAGS) -MMD -MP -o $@ $<
 
 # Include dependency files
 -include $(BUILD_DIR)/*.d
 -include $(BUILD_DIR)/**/*.d
+-include $(BUILD_DIR)/**/**/*.d
 
 # ------------------------------------------------------ #
 # Utility Targets                                        #
@@ -88,11 +149,8 @@ config:
 	@echo "============================"
 	@echo "ramcast Configuration"
 	@echo "============================"
-	@echo "KOS_BASE:      $(KOS_BASE)"
-	@echo "KOS_PORTS:     $(KOS_PORTS)"
-	@echo "WITH_32MB_RAM: $(WITH_32MB_RAM)"
-	@echo "DEBUG:         $(DEBUG)"
-	@echo "WITH_GUARDS:   $(WITH_GUARDS)"
+	@echo "TARGET: $(RAMCAST_TARGET)"
+	@echo "LIBS:   HW, EMU, STD"
 	@echo "============================"
 
 # ------------------------------------------------------ #
@@ -101,30 +159,32 @@ config:
 
 KOS_ADDONS_DIR ?= $(KOS_BASE)/addons
 
-install: $(TARGET_LIB)
-	${Q}echo "====> Installing to $(KOS_ADDONS_DIR)..."
-	${Q}mkdir -p $(KOS_ADDONS_DIR)/lib/dreamcast
-	${Q}mkdir -p $(KOS_ADDONS_DIR)/include/ramcast
-	${Q}cp $(TARGET_LIB) $(KOS_ADDONS_DIR)/lib/dreamcast/
-	${Q}cp $(INC_DIR)/ramcast.h $(KOS_ADDONS_DIR)/include/ramcast/
-	${Q}cp -r $(INC_DIR)/ramcast/* $(KOS_ADDONS_DIR)/include/ramcast/
-	${Q}echo "✅ Installed libramcast.a and headers in include/ramcast/!"
+install: $(TARGET_LIB) $(TARGET_LIB_EMU) $(TARGET_LIB_STD)
+	@echo "====> Installing to $(KOS_ADDONS_DIR)..."
+	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/dreamcast
+	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include
+	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include/ramcast
+	$(Q)cp $(TARGET_LIB) $(KOS_ADDONS_DIR)/lib/dreamcast/
+	$(Q)cp $(TARGET_LIB_EMU) $(KOS_ADDONS_DIR)/lib/dreamcast/
+	$(Q)cp $(TARGET_LIB_STD) $(KOS_ADDONS_DIR)/lib/dreamcast/
+	$(Q)cp $(INC_DIR)/ramcast.h $(KOS_ADDONS_DIR)/include/
+	$(Q)cp $(INC_DIR)/ramcast/*.h $(KOS_ADDONS_DIR)/include/ramcast/
+	@echo "✅ Installed ramcast variants in $(KOS_ADDONS_DIR)!"
 
 uninstall:
-	${Q}echo "====> Uninstalling ramcast..."
-	${Q}rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast.a
-	${Q}rm -f $(KOS_ADDONS_DIR)/include/ramcast.h
-	${Q}rm -rf $(KOS_ADDONS_DIR)/include/ramcast
-	${Q}echo "🗑️  Uninstalled."
+	@echo "====> Uninstalling ramcast..."
+	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast*.a
+	$(Q)rm -f $(KOS_ADDONS_DIR)/include/ramcast.h
+	$(Q)rm -rf $(KOS_ADDONS_DIR)/include/ramcast
+	@echo "🗑️  Uninstalled."
 
 # Clean
 clean:
-	${Q}echo "====> Cleaning build artifacts..."
-	${Q}rm -rf $(BUILD_DIR)
-	${Q}rm -rf $(BIN_DIR)
-	${Q}rm -f $(TARGET_LIB)
-	${Q}rm -f *.elf *.bin *.a
-	${Q}echo "Clean complete!"
+	@echo "====> Cleaning build artifacts..."
+	$(Q)rm -rf $(BUILD_DIR)
+	$(Q)rm -rf $(BIN_DIR)
+	$(Q)rm -f $(TARGET_LIB) $(TARGET_LIB_EMU) $(TARGET_LIB_STD)
+	$(Q)rm -f *.elf *.bin *.a
 
 # Clean everything including dependencies
 cleanall: clean

@@ -55,6 +55,32 @@ void Mem_ZeroSQ(void *dest, size_t size);
  */
 void Mem_CopySQ(void *dest, const void *src, size_t size);
 
+/**
+ * Hardware-accelerated copy to VRAM (Area 4).
+ * Saves and restores QACR registers to prevent conflicts.
+ */
+void Mem_CopyVRAM(void *dest, const void *src, size_t size);
+
+/**
+ * Specialized Hardware Upload: 8bpp -> RGB565 (VRAM).
+ * Uses SQ for massive throughput and automatic register protection.
+ * 
+ * @param vram_dest  Destination in VRAM (32-byte aligned)
+ * @param src_8bpp   Source 8-bit image
+ * @param width      Width in pixels
+ * @param height     Height in pixels
+ * @param dest_stride Stride (width) of the destination texture in VRAM
+ * @param lut_rgb565 Conversion LUT (256 uint16_t entries)
+ */
+void Mem_Upload8to16(
+	void *vram_dest,
+	const void *src_8bpp,
+	int width,
+	int height,
+	int dest_stride,
+	const uint16_t *lut_rgb565
+);
+
 /* Human-readable size formatting (e.g., "1.23 MB") */
 const char *mem_format_size(size_t bytes);
 

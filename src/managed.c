@@ -7,8 +7,7 @@
 static MEM_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	if (MEM_UNLIKELY(!mem_pool)) Mem_Init();
 	
-	/* Check heap integrity before allocation */
-	Mem_Check("Alloc_Pre");
+	/* Removed Mem_Check for performance in hot path */
 
 	if (size < SH4_CACHE_LINE) size = SH4_CACHE_LINE;
 	
@@ -82,6 +81,20 @@ static MEM_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 /* Public API Implementation */
 
 MEM_ATTR_MALLOC void *Mem_AllocTagged(size_t size, int tag) {
+	/* 1. Specialized Islands have priority (O(1) allocation) */
+	if (tag != RC_TAG_NONE) {
+		mem_island_t island = find_island_by_tag(tag);
+
+		if (island) {
+			void *ptr = Mem_IslandAlloc(island, size);
+			if (ptr) return ptr;
+			
+			/* Fallback to managed heap if island is full (if desired) */
+			RAMCAST_LOG("[RAMCAST WARN] Island %d full, falling back to Managed Heap.\n", tag);
+		}
+	}
+
+	/* 2. Standard Managed Heap allocation */
 	return Mem_AllocTaggedInternal(size, tag);
 }
 
@@ -91,7 +104,7 @@ MEM_ATTR_MALLOC void *Mem_Alloc(size_t size) {
 
 MEM_ATTR_MALLOC void *Mem_Calloc(size_t n, size_t size) {
 	size_t total = n * size;
-	void *ptr = Mem_Alloc(total);
+	void *ptr = Mem_AllocTagged(total, RC_TAG_NONE);
 	if (ptr) Mem_Set(ptr, 0, total);
 	return ptr;
 }
@@ -104,11 +117,14 @@ MEM_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size) {
 	}
 
 	mem_block_t *block = (mem_block_t *)((uint8_t *)ptr - sizeof(mem_block_t));
-	if (block->magic != MEM_BLOCK_MAGIC) return NULL;
+	if (block->magic != MEM_BLOCK_MAGIC) {
+		/* Might be an island allocation? We can't realloc those safely. */
+		return NULL;
+	}
 
 	if (block->size >= size) return ptr;
 
-	void *new_ptr = Mem_Alloc(size);
+	void *new_ptr = Mem_AllocTagged(size, block->tag);
 	if (!new_ptr) return NULL;
 
 	Mem_Copy(new_ptr, ptr, block->size);
@@ -131,10 +147,16 @@ MEM_ATTR_MALLOC char *Mem_StrDup(const char *str) {
 void MEM_ATTR_HOT Mem_Free(void *ptr) {
 	if (MEM_UNLIKELY(!ptr)) return;
 
+	/* Sanity check: is this even in the managed heap? */
+	/* (Island allocations are NOT freed via Mem_Free) */
+	if ((uint8_t *)ptr < (uint8_t *)fast_head || (uint8_t *)ptr >= (uint8_t *)fast_head + mem_pool_total) {
+		return;
+	}
+
 	/* Sanity: Must be cache-line aligned */
 	if (MEM_UNLIKELY(((uintptr_t)ptr % SH4_CACHE_LINE) != 0)) return;
 
-	Mem_Check("Free_Pre");
+	/* Removed Mem_Check for performance in hot path */
 
 	mem_block_t *block = (mem_block_t *)ptr - 1;
 	/* Prefetch block metadata */
@@ -168,30 +190,46 @@ void MEM_ATTR_HOT Mem_Free(void *ptr) {
 		block->prev->next = block->next;
 		if (block->next) block->next->prev = block->prev;
 	}
-
-	Mem_Check("Free_Post");
 }
 
 void Mem_FreeTag(int tag) {
 	if (tag == RC_TAG_NONE) return;
+
+	/* 1. Check Specialized Islands FIRST */
+	mem_island_t island = find_island_by_tag(tag);
+	if (island) {
+		Mem_ClearIsland(island);
+		return;
+	}
+
+	/* 2. Clean Managed Heap blocks with this tag (O(N)) */
 	int freed_count = 0;
 	mem_block_t *curr = fast_head;
+
 	while (curr) {
+		mem_block_t *next = curr->next;
+
 		if (!curr->free && curr->tag == tag) {
 			Mem_Free(curr + 1);
 			freed_count++;
-			curr = fast_head; 
-			continue;
 		}
-		curr = curr->next;
+
+		curr = next;
 	}
+
 	if (freed_count > 0) {
-		RAMCAST_LOG("Mem_FreeTag(%d): Freed %d blocks\n", tag, freed_count);
+		RAMCAST_LOG("Mem_FreeTag(%d): Freed %d blocks from Managed Heap\n", tag, freed_count);
 	}
 }
 
 size_t Mem_GetUsedByTag(int tag) {
 	size_t total = 0;
+
+	/* 1. Check Islands */
+	mem_island_t island = find_island_by_tag(tag);
+	if (island) total += island->used;
+
+	/* 2. Check Managed Heap */
 	mem_block_t *curr = fast_head;
 	while (curr) {
 		if (!curr->free && curr->tag == tag) total += curr->size;

@@ -98,6 +98,12 @@ void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 	Mem_Zero(dest, size);
 #else
 	/* Real Hardware: Use Store Queues */
+	uint32_t old_qacr0 = SH4_QACR0;
+	uint32_t old_qacr1 = SH4_QACR1;
+
+	SH4_QACR0 = SH4_QACR_AREA_RAM;
+	SH4_QACR1 = SH4_QACR_AREA_RAM;
+
 	volatile uint32_t *d = (volatile uint32_t *)SH4_SQ0;
 	size_t count = size >> 5;
 
@@ -111,8 +117,11 @@ void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 		ptr += 32;
 	}
 	
-	/* Memory barrier to ensure SQ is finished */
+	/* Memory barrier to ensure SQ is finished BEFORE restoring QACR */
 	SH4_SYNCO();
+
+	SH4_QACR0 = old_qacr0;
+	SH4_QACR1 = old_qacr1;
 #endif
 }
 
@@ -169,6 +178,57 @@ void MEM_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {
 	Mem_Copy(dest, src, size);
 #else
 	/* Real Hardware: Store Queue Burst */
+	uint32_t old_qacr0 = SH4_QACR0;
+	uint32_t old_qacr1 = SH4_QACR1;
+
+	SH4_QACR0 = SH4_QACR_AREA_RAM;
+	SH4_QACR1 = SH4_QACR_AREA_RAM;
+
+	volatile uint32_t *d = (volatile uint32_t *)SH4_SQ0;
+	const uint32_t *s = (const uint32_t *)src;
+	size_t count = size >> 5;
+
+	uint8_t *ptr = (uint8_t *)dest;
+	while (count--) {
+		/* Load 32 bytes into registers */
+		uint32_t r0 = s[0]; uint32_t r1 = s[1]; uint32_t r2 = s[2]; uint32_t r3 = s[3];
+		uint32_t r4 = s[4]; uint32_t r5 = s[5]; uint32_t r6 = s[6]; uint32_t r7 = s[7];
+
+		/* Write to Store Queue 0 */
+		d[0] = r0; d[1] = r1; d[2] = r2; d[3] = r3;
+		d[4] = r4; d[5] = r5; d[6] = r6; d[7] = r7;
+
+		ram_sq_flush(ptr);
+
+		ptr += 32;
+		s += 8;
+	}
+	SH4_QACR0 = old_qacr0;
+	SH4_QACR1 = old_qacr1;
+#endif
+}
+
+void MEM_ATTR_HOT Mem_CopyVRAM(void *dest, const void *src, size_t size) {
+	/* Requirements check */
+	if (MEM_UNLIKELY(!dest || !src || (size & 31) || 
+	                ((uintptr_t)dest & 31) || ((uintptr_t)src & 31))) {
+		Mem_Copy(dest, src, size);
+		return;
+	}
+
+#ifndef RAMCAST_USE_SQ
+	/* Emulator Mode: Fallback to fast memcpy */
+	Mem_Copy(dest, src, size);
+#else
+	/* Real Hardware: Store Queue Burst to VRAM (Area 4) */
+	uint32_t old_qacr0 = SH4_QACR0;
+	uint32_t old_qacr1 = SH4_QACR1;
+
+	/* Map SQs to the area of the destination address (usually Area 4) */
+	uint32_t area_bits = ((((uint32_t)dest) >> 26) << 2) & 0x1c;
+	SH4_QACR0 = area_bits;
+	SH4_QACR1 = area_bits;
+
 	volatile uint32_t *d = (volatile uint32_t *)SH4_SQ0;
 	const uint32_t *s = (const uint32_t *)src;
 	size_t count = size >> 5;
@@ -189,7 +249,78 @@ void MEM_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {
 		s += 8;
 	}
 	
-	/* Ensure all SQ writes are flushed to RAM */
+	/* Ensure all SQ writes are finished BEFORE restoring QACR */
 	SH4_SYNCO();
+
+	SH4_QACR0 = old_qacr0;
+	SH4_QACR1 = old_qacr1;
+#endif
+}
+
+void MEM_ATTR_HOT Mem_Upload8to16(
+	void *vram_dest,
+	const void *src_8bpp,
+	int width, int height,
+	int dest_stride,
+	const uint16_t *lut_rgb565
+) {
+	if (MEM_UNLIKELY(!vram_dest || !src_8bpp || !lut_rgb565)) return;
+
+#ifndef RAMCAST_USE_SQ
+	/* Emulator Mode: Simple slow fallback */
+	uint16_t *dst = (uint16_t *)vram_dest;
+	const uint8_t *src = (const uint8_t *)src_8bpp;
+	for (int y = 0; y < height; y++) {
+		for (int x = 0; x < width; x++) {
+			dst[y * dest_stride + x] = lut_rgb565[src[y * width + x]];
+		}
+	}
+#else
+	/* Real Hardware: Optimized 8bpp to RGB565 SQ Upload with Stride Support */
+	uint32_t old_qacr0 = SH4_QACR0;
+	uint32_t old_qacr1 = SH4_QACR1;
+
+	/* Map SQs to the area of the destination address (Area 4) */
+	uint32_t area_bits = ((((uint32_t)vram_dest) >> 26) << 2) & 0x1c;
+	SH4_QACR0 = area_bits;
+	SH4_QACR1 = area_bits;
+
+	volatile uint32_t *sq_base = (volatile uint32_t *)SH4_SQ0;
+	uint32_t dest_addr_base = (uint32_t)vram_dest;
+
+	for (int y = 0; y < height; y++) {
+		const uint32_t *src_row = (const uint32_t *)((const uint8_t *)src_8bpp + (y * width));
+		uint32_t line_dest = dest_addr_base + (y * dest_stride * 2); /* Correct stride! */
+
+		/* Process 16 pixels per inner loop (32 bytes = 1 SQ flush) */
+		for (int i = 0; i < (width / 16); i++) {
+			uint32_t block_offset = line_dest + (i * 32);
+			/* sq_ptr must point to SQ0 (0xe0000000) or SQ1 (0xe0000020) offset */
+			volatile uint32_t *sq_ptr = (volatile uint32_t *)(sq_base + ((block_offset & 0x20) >> 2));
+
+			uint32_t s0 = src_row[0];
+			uint32_t s1 = src_row[1];
+			uint32_t s2 = src_row[2];
+			uint32_t s3 = src_row[3];
+			src_row += 4;
+			
+			/* Convert 16 pixels (4 x 32-bit source values) to 8 x 32-bit SQ values */
+			sq_ptr[0] = (lut_rgb565[(uint8_t)(s0 >> 8)] << 16) | lut_rgb565[(uint8_t)s0];
+			sq_ptr[1] = (lut_rgb565[(uint8_t)(s0 >> 24)] << 16) | lut_rgb565[(uint8_t)(s0 >> 16)];
+			sq_ptr[2] = (lut_rgb565[(uint8_t)(s1 >> 8)] << 16) | lut_rgb565[(uint8_t)s1];
+			sq_ptr[3] = (lut_rgb565[(uint8_t)(s1 >> 24)] << 16) | lut_rgb565[(uint8_t)(s1 >> 16)];
+			sq_ptr[4] = (lut_rgb565[(uint8_t)(s2 >> 8)] << 16) | lut_rgb565[(uint8_t)s2];
+			sq_ptr[5] = (lut_rgb565[(uint8_t)(s2 >> 24)] << 16) | lut_rgb565[(uint8_t)(s2 >> 16)];
+			sq_ptr[6] = (lut_rgb565[(uint8_t)(s3 >> 8)] << 16) | lut_rgb565[(uint8_t)s3];
+			sq_ptr[7] = (lut_rgb565[(uint8_t)(s3 >> 24)] << 16) | lut_rgb565[(uint8_t)(s3 >> 16)];
+			
+			ram_sq_flush((void *)block_offset);
+		}
+	}
+	
+	/* Final flush and restoration */
+	SH4_SYNCO();
+	SH4_QACR0 = old_qacr0;
+	SH4_QACR1 = old_qacr1;
 #endif
 }

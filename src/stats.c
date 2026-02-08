@@ -1,4 +1,7 @@
 #include <stdio.h>
+#include <arch/arch.h>
+#include <unistd.h>
+#include <kos/dbgio.h>
 #include <ramcast.h>
 #include "ramcast_internal.h"
 
@@ -113,6 +116,73 @@ MEM_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
 		}
 		block = block->next;
 	}
+}
+
+MEM_ATTR_COLD void Mem_DumpMap(void) {
+	const int SECTORS_PER_LINE = 8;
+	const size_t SECTOR_SIZE = MEM_KB(128); /* 128KB per sector */
+	const size_t RAM_TOTAL = mem_pool_total ? (mem_pool_total + (mem_pool - (uint8_t *)RAM_BASE_ADDRESS)) : MEM_MB(32);
+	const int TOTAL_MB = (RAM_TOTAL + MEM_MB(1) - 1) / MEM_MB(1);
+
+	/* Cache boundaries to avoid calling sbrk(0) repeatedly */
+	extern char end[];
+	uintptr_t linker_end = (uintptr_t)end;
+	uintptr_t current_sbrk = (uintptr_t)sbrk(0);
+	uintptr_t mem_top = (uintptr_t)_arch_mem_top;
+	uintptr_t stack_boundary = mem_top - STACK_SAFETY_MARGIN;
+
+	dbgio_printf("\n--- Physical RAM Map (%zuMB Grid) ---\n", RAM_TOTAL / MEM_MB(1));
+	dbgio_printf("Legend: [B]inary, [H]eap(KOS), [I]sland, [M]anaged, [f]ree, [S]tack, [.]Empty\n");
+	dbgio_printf("Line = 1MB | Character = 128KB\n\n");
+
+	for (int mb = 0; mb < TOTAL_MB; mb++) {
+		dbgio_printf("%02dMB: [", mb);
+		
+		for (int s = 0; s < SECTORS_PER_LINE; s++) {
+			uintptr_t addr = RAM_BASE_ADDRESS + (mb * MEM_MB(1)) + (s * SECTOR_SIZE);
+			char c = '.';
+
+			/* 1. Binary / KOS Static Area */
+			if (addr < linker_end) {
+				c = 'B';
+			} 
+			/* 2. KOS Native Heap expansion */
+			else if (addr < current_sbrk) {
+				c = 'H';
+			}
+			/* 3. Stack Area */
+			else if (addr >= stack_boundary) {
+				c = 'S';
+			}
+			else {
+				/* Check if this address falls within any island */
+				struct mem_island_s *isl = island_head;
+				while (isl) {
+					if (addr >= (uintptr_t)isl->base && addr < (uintptr_t)isl->base + isl->size) {
+						c = 'I';
+						/* If it's the managed heap, we can refine it */
+						if (isl->strategy == MEM_STRATEGY_MANAGED && isl->tag == RC_TAG_NONE) {
+							c = 'f'; /* Default to free */
+							mem_block_t *block = fast_head;
+							while (block) {
+								if (addr >= (uintptr_t)block && addr < (uintptr_t)block + block->size + sizeof(mem_block_t)) {
+									if (!block->free) c = 'M';
+									break;
+								}
+								block = block->next;
+							}
+						}
+						break;
+					}
+					isl = isl->next;
+				}
+			}
+			dbgio_printf("%c", c);
+		}
+		dbgio_printf("] ");
+		if ((mb + 1) % 4 == 0) dbgio_printf("\n"); /* Group every 4MB for better layout */
+	}
+	dbgio_printf("\n-------------------------------\n\n");
 }
 
 MEM_ATTR_COLD void Mem_Check(const char *label) {
