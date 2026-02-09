@@ -8,7 +8,7 @@
 /* Linker symbol for end of program data */
 extern char end[];
 
-MEM_ATTR_COLD void ram_audit(uintptr_t *start, size_t *size) {
+MEM_ATTR_COLD void ram_audit(uintptr_t *start, size_t *size, size_t stack_margin) {
 	uintptr_t linker_end = (uintptr_t)end;
 	
 	/* 
@@ -32,7 +32,7 @@ MEM_ATTR_COLD void ram_audit(uintptr_t *start, size_t *size) {
 	floor = (uintptr_t)MEM_ALIGN_UP(floor, SH4_CACHE_LINE);
 	
 	/* Leave room at the top for the system stack */
-	ceiling -= STACK_SAFETY_MARGIN;
+	ceiling -= stack_margin;
 
 	if (MEM_UNLIKELY(floor >= ceiling)) {
 		*start = 0;

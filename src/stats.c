@@ -34,8 +34,11 @@ MEM_ATTR_COLD void Mem_Stats(void) {
 	RAMCAST_LOG("Stack Margin   : %s\n", mem_format_size(STACK_SAFETY_MARGIN));
 
 	RAMCAST_LOG("\nActive Islands:\n");
-	RAMCAST_LOG("%-16s %-12s %-12s %-12s %-6s\n", "Name", "Tag", "Used", "Size", "Usage");
-	RAMCAST_LOG("------------------------------------------------------------\n");
+	RAMCAST_LOG("%-16s %-6s %-6s %-12s %-12s %-6s\n", "Name", "Type", "Tag", "Used", "Size", "Usage");
+	RAMCAST_LOG("----------------------------------------------------------------------\n");
+
+	size_t total_static_size = 0, total_static_used = 0;
+	size_t total_transient_size = 0, total_transient_used = 0;
 
 	struct mem_island_s *curr = island_head;
 	while (curr) {
@@ -57,16 +60,35 @@ MEM_ATTR_COLD void Mem_Stats(void) {
 			}
 		}
 
+		if (curr->type == ISL_STATIC) {
+			total_static_size += curr->size;
+			total_static_used += used;
+		} else {
+			total_transient_size += curr->size;
+			total_transient_used += used;
+		}
+
 		float pct = mem_percentage(used, curr->size);
-		RAMCAST_LOG("%-16s %-12d %-12s %-12s %5.1f%%\n", 
+		RAMCAST_LOG("%-16s [%c]    %-6d %-12s %-12s %5.1f%%\n", 
 				   curr->name[0] ? curr->name : "NONAME",
+				   curr->type == ISL_STATIC ? 'S' : 'T',
 				   curr->tag,
 				   mem_format_size(used),
 				   mem_format_size(curr->size),
 				   pct);
 		curr = curr->next;
 	}
-	RAMCAST_LOG("------------------------------------------------------------\n");
+	RAMCAST_LOG("----------------------------------------------------------------------\n");
+	RAMCAST_LOG("TOTALS:\n");
+	RAMCAST_LOG("Static Islands   : Used: %-12s Size: %-12s (%5.1f%%)\n",
+	            mem_format_size(total_static_used),
+	            mem_format_size(total_static_size),
+	            mem_percentage(total_static_used, total_static_size));
+	RAMCAST_LOG("Transient Islands: Used: %-12s Size: %-12s (%5.1f%%)\n",
+	            mem_format_size(total_transient_used),
+	            mem_format_size(total_transient_size),
+	            mem_percentage(total_transient_used, total_transient_size));
+	RAMCAST_LOG("----------------------------------------------------------------------\n");
 	
 	size_t floor_used = mem_current_floor - mem_pool;
 	size_t kos_overhead = mem_pool - (uint8_t *)RAM_BASE_ADDRESS;
@@ -83,7 +105,19 @@ MEM_ATTR_HOT size_t Mem_GetTotalUsed(void) {
 	size_t total = 0;
 	struct mem_island_s *curr = island_head;
 	while (curr) {
-		total += curr->used;
+		size_t used = curr->used;
+		
+		/* If it's the managed heap island, calculate real usage from blocks */
+		if (curr->strategy == MEM_STRATEGY_MANAGED && curr->tag == RC_TAG_NONE) {
+			used = 0;
+			mem_block_t *block = fast_head;
+			while (block) {
+				if (!block->free) used += block->size + sizeof(mem_block_t);
+				block = block->next;
+			}
+		}
+		
+		total += used;
 		curr = curr->next;
 	}
 	return total;
@@ -91,7 +125,20 @@ MEM_ATTR_HOT size_t Mem_GetTotalUsed(void) {
 
 MEM_ATTR_HOT size_t Mem_GetIslandUsed(int tag) {
 	struct mem_island_s *island = find_island_by_tag(tag);
-	return island ? island->used : 0;
+	if (!island) return 0;
+	
+	size_t used = island->used;
+	
+	/* If it's the managed heap island, calculate real usage */
+	if (island->strategy == MEM_STRATEGY_MANAGED && island->tag == RC_TAG_NONE) {
+		used = 0;
+		mem_block_t *block = fast_head;
+		while (block) {
+			if (!block->free) used += block->size + sizeof(mem_block_t);
+			block = block->next;
+		}
+	}
+	return used;
 }
 
 MEM_ATTR_HOT size_t Mem_GetIslandCapacity(int tag) {
@@ -121,15 +168,15 @@ MEM_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
 MEM_ATTR_COLD void Mem_DumpMap(void) {
 	const int SECTORS_PER_LINE = 8;
 	const size_t SECTOR_SIZE = MEM_KB(128); /* 128KB per sector */
-	const size_t RAM_TOTAL = mem_pool_total ? (mem_pool_total + (mem_pool - (uint8_t *)RAM_BASE_ADDRESS)) : MEM_MB(32);
-	const int TOTAL_MB = (RAM_TOTAL + MEM_MB(1) - 1) / MEM_MB(1);
-
 	/* Cache boundaries to avoid calling sbrk(0) repeatedly */
 	extern char end[];
 	uintptr_t linker_end = (uintptr_t)end;
 	uintptr_t current_sbrk = (uintptr_t)sbrk(0);
 	uintptr_t mem_top = (uintptr_t)_arch_mem_top;
-	uintptr_t stack_boundary = mem_top - STACK_SAFETY_MARGIN;
+	uintptr_t stack_boundary = mem_top - ramcast_stack_margin;
+
+	const size_t RAM_TOTAL = (mem_top - RAM_BASE_ADDRESS);
+	const int TOTAL_MB = (RAM_TOTAL + MEM_MB(1) - 1) / MEM_MB(1);
 
 	dbgio_printf("\n--- Physical RAM Map (%zuMB Grid) ---\n", RAM_TOTAL / MEM_MB(1));
 	dbgio_printf("Legend: [B]inary, [H]eap(KOS), [I]sland, [M]anaged, [f]ree, [S]tack, [.]Empty\n");

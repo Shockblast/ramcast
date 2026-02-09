@@ -37,7 +37,7 @@ e_container_t E_ContainerInit(const e_config_t *config) {
 	size_t total_mem = data_size + lookup_size + gen_size + sizeof(e_container_struct_t) + ENTITY_ISLAND_PADDING;
 
 	/* Create island for this container */
-	mem_island_t island = Mem_CreateIsland(config->name ? config->name : "Entities", total_mem, config->tag);
+	mem_island_t island = Mem_CreateIsland(config->name ? config->name : "Entities", total_mem, config->tag, config->type);
 	if (!island) return NULL;
 
 	/* Allocate container structure from the island */

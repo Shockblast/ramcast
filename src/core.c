@@ -10,8 +10,25 @@ uint8_t *mem_pool = NULL;
 size_t mem_pool_total = 0;
 uint8_t *mem_current_floor = NULL;
 struct mem_island_s *island_head = NULL;
+struct mem_island_s *island_tail = NULL;
 mem_block_t *fast_head = NULL;
 int in_mem_check = 0;
+void (*ramcast_print_func)(const char *, ...) = NULL;
+
+void Mem_SetPrintFunc(void (*func)(const char *, ...)) {
+	ramcast_print_func = func;
+}
+
+/* Configuration Globals */
+size_t ramcast_stack_margin = RC_CONFIG_DEFAULT_STACK_MARGIN;
+
+void Mem_SetStackSafetyMargin(size_t size) {
+	if (mem_pool) {
+		RAMCAST_LOG("ramcast: Warning - Mem_SetStackSafetyMargin called after initialization. Ignored.\n");
+		return;
+	}
+	ramcast_stack_margin = size;
+}
 
 MEM_ATTR_COLD void Mem_Init(void) {
 	uintptr_t audit_start;
@@ -19,8 +36,8 @@ MEM_ATTR_COLD void Mem_Init(void) {
 	
 	if (mem_pool) return;
 
-	/* Perform memory scavenger audit */
-	ram_audit(&audit_start, &audit_size);
+	/* Perform memory scavenger audit with configured stack margin */
+	ram_audit(&audit_start, &audit_size, ramcast_stack_margin);
 	
 	if (MEM_UNLIKELY(audit_size == 0)) {
 		RAMCAST_ERROR(1, "Mem_Init: Audit failed. No memory available!\n");
@@ -32,13 +49,14 @@ MEM_ATTR_COLD void Mem_Init(void) {
 	mem_pool_total = audit_size;
 	mem_current_floor = mem_pool;
 	island_head = NULL;
+	island_tail = NULL;
 
 	/* Initialize Store Queues: Map both SQ0 and SQ1 to Main RAM Area */
 	SH4_QACR0 = SH4_QACR_AREA_RAM; 
 	SH4_QACR1 = SH4_QACR_AREA_RAM;
 
-	RAMCAST_LOG("ramcast: Memory scavenger claimed %zu KB at 0x%08x\n", 
-			   audit_size / 1024, (unsigned int)audit_start);
+	RAMCAST_LOG("ramcast: Memory scavenger claimed %zu KB at 0x%08x\n",
+			audit_size / 1024, (unsigned int)audit_start);
 }
 
 MEM_ATTR_COLD void Mem_InitManagedHeap(size_t size) {
@@ -48,7 +66,7 @@ MEM_ATTR_COLD void Mem_InitManagedHeap(size_t size) {
 	if (size == 0) size = DEFAULT_SYSTEM_HEAP_SIZE;
 
 	/* Create the default 'System' island for managed heap allocations (RC_TAG_NONE) */
-	mem_island_t sys = Mem_CreateIsland("System", size, RC_TAG_NONE);
+	mem_island_t sys = Mem_CreateIsland("System", size, RC_TAG_NONE, ISL_STATIC);
 	if (MEM_LIKELY(sys)) {
 		sys->strategy = MEM_STRATEGY_MANAGED;
 		

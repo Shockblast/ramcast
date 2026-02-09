@@ -6,13 +6,10 @@
 
 /**
  * Scan system for available memory.
- * 
- * Automatically detects RAM size (16MB vs 32MB) and finds the block
- * between the end of the program and the system stack.
- * 
  * @param start Output pointer for the start of the available block
  * @param size  Output pointer for the total size of the block
+ * @param stack_margin Amount of RAM to reserve at the top for stack
  */
-void ram_audit(uintptr_t *start, size_t *size);
+void ram_audit(uintptr_t *start, size_t *size, size_t stack_margin);
 
 #endif /* RAMCAST_AUDIT_H */

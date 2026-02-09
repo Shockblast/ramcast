@@ -15,7 +15,8 @@ void test_entity_container() {
 		.name = "TestEntities",
 		.entity_size = sizeof(test_entity_t),
 		.max_entities = 100,
-		.tag = RC_TAG_ENTITIES
+		.tag = RC_TAG_ENTITIES,
+		.type = ISL_STATIC
 	};
 
 	e_container_t container = E_ContainerInit(&config);

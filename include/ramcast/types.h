@@ -16,6 +16,16 @@ typedef enum {
 } mem_strategy_t;
 
 /**
+ * Memory Island Type
+ * 
+ * Used for categorization in statistics.
+ */
+typedef enum {
+	ISL_STATIC = 0,    /* Persistent, pre-allocated at startup */
+	ISL_TRANSIENT = 1  /* Dynamic, usually cleared per-level */
+} mem_type_t;
+
+/**
  * Memory Tags
  * 
  * ramcast reserves tags 0-1024 for internal/system use.

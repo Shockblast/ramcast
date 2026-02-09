@@ -21,7 +21,7 @@ void test_alignment() {
 	printf("  ✓ Managed heap alignment OK\n");
 
 	/* Test island allocation alignment */
-	mem_island_t island = Mem_CreateIsland("AlignTest", 10 * 1024, 100);
+	mem_island_t island = Mem_CreateIsland("AlignTest", 10 * 1024, 100, ISL_STATIC);
 	for (int i = 1; i < 128; i++) {
 		void *ptr = Mem_IslandAlloc(island, i);
 		assert(ptr != NULL);
@@ -33,7 +33,7 @@ void test_alignment() {
 	printf("  ✓ Island allocation alignment OK\n");
 	
 	/* Test island header alignment */
-	mem_island_t i2 = Mem_CreateSequentialIsland(1024, 101);
+	mem_island_t i2 = Mem_CreateSequentialIsland("AlignSeq", 1024, 101, ISL_STATIC);
 	if (((uintptr_t)i2 % 32) != 0) {
 		printf("  FAILED: Island header %p is NOT 32-byte aligned!\n", (void *)i2);
 		assert(0);

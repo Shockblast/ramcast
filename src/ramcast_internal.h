@@ -44,6 +44,7 @@ struct mem_island_s {
 	size_t used;
 	int tag;
 	mem_strategy_t strategy;
+	mem_type_t type;
 	uint32_t magic;
 	struct mem_island_s *fallback; /* If this island is full, try allocating here */
 	struct mem_island_s *next;
@@ -58,16 +59,18 @@ extern uint8_t *mem_pool;
 extern size_t mem_pool_total;
 extern uint8_t *mem_current_floor;
 extern struct mem_island_s *island_head;
+extern struct mem_island_s *island_tail;
 extern mem_block_t *fast_head;
 extern int in_mem_check;
+extern size_t ramcast_stack_margin;
 
-/* Internal Loggers (Fallback if not defined) */
+extern void (*ramcast_print_func)(const char *, ...);
 #ifndef RAMCAST_LOG
-#define RAMCAST_LOG(...) printf(__VA_ARGS__)
+#define RAMCAST_LOG(...) do { if (ramcast_print_func) ramcast_print_func(__VA_ARGS__); else printf(__VA_ARGS__); } while(0)
 #endif
 
 #ifndef RAMCAST_ERROR
-#define RAMCAST_ERROR(level, ...) do { printf(__VA_ARGS__); if (level == 1) abort(); } while(0)
+#define RAMCAST_ERROR(level, ...) do { RAMCAST_LOG(__VA_ARGS__); if (level == 1) abort(); } while(0)
 #endif
 
 /* ============================================= */

@@ -3,7 +3,7 @@
 #include <ramcast.h>
 #include "ramcast_internal.h"
 
-MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(size_t size, int tag) {
+MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(const char *name, size_t size, int tag, mem_type_t type) {
 	if (MEM_UNLIKELY(!mem_pool)) Mem_Init();
 
 	/* Align size to 32 bytes */
@@ -27,8 +27,12 @@ MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(size_t size, int tag) {
 	island->used = 0;
 	island->tag = tag;
 	island->strategy = MEM_STRATEGY_LINEAR;
+	island->type = type;
 	island->magic = MEM_ISLAND_MAGIC;
 	
+	if (name) {
+		snprintf(island->name, sizeof(island->name), "%s", name);
+	}
 	/* Write guard patterns */
 	mem_write_guards((uint32_t *)(island->base - ISLAND_GUARD_SIZE), ISLAND_GUARD_SIZE / 4);
 	mem_write_guards((uint32_t *)(island->base + size), ISLAND_GUARD_SIZE / 4);
@@ -36,19 +40,20 @@ MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(size_t size, int tag) {
 	/* Advance floor */
 	mem_current_floor += total_needed;
 
-	/* Link to chain */
-	island->next = island_head;
-	island_head = island;
+	/* Link to chain (FIFO) */
+	island->next = NULL;
+	if (!island_head) {
+		island_head = island;
+	} else {
+		island_tail->next = island;
+	}
+	island_tail = island;
 
 	return island;
 }
 
-mem_island_t Mem_CreateIsland(const char *name, size_t size, int tag) {
-	mem_island_t island = Mem_CreateSequentialIsland(size, tag);
-	if (island) {
-		snprintf(island->name, sizeof(island->name), "%s", name);
-	}
-	return island;
+mem_island_t Mem_CreateIsland(const char *name, size_t size, int tag, mem_type_t type) {
+	return Mem_CreateSequentialIsland(name, size, tag, type);
 }
 
 MEM_ATTR_HOT void *Mem_IslandAlloc(mem_island_t island, size_t size) {

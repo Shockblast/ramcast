@@ -26,7 +26,8 @@ void run_entity_benchmark() {
 		.name = "BenchEntities",
 		.entity_size = sizeof(bench_entity_t),
 		.max_entities = ENTITY_COUNT,
-		.tag = 1000
+		.tag = 1000,
+		.type = ISL_STATIC
 	};
 
 	e_container_t container = E_ContainerInit(&config);

@@ -31,6 +31,7 @@ typedef struct {
 	size_t entity_size;    /* Size of a single entity struct */
 	uint32_t max_entities; /* Capacity of the container */
 	int tag;              /* Memory tag for the island */
+	mem_type_t type;      /* Memory type (Static or Transient) */
 } e_config_t;
 
 /**

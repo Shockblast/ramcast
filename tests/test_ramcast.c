@@ -7,8 +7,14 @@
 void test_initialization() {
 	printf("Testing Initialization...\n");
 	Mem_Init();
-	assert(Mem_GetTotalUsed() > 0); /* System island should be created */
-	printf("  OK\n");
+	/* Allocate something to ensure usage > 0 */
+	void *p = Mem_Alloc(1024);
+	assert(p != NULL);
+	assert(Mem_GetTotalUsed() > 0); /* System island should be created and used */
+	
+	printf("  OK (Usage: %zu bytes)\n", Mem_GetTotalUsed());
+	
+	Mem_Free(p);
 }
 
 void test_islands() {

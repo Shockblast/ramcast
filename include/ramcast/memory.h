@@ -106,7 +106,7 @@ void Mem_EraseTag(int tag);       /* Wipes memory AND frees by tag */
  * @param tag   Tag associated with this island
  * @return      Handle to the new island, or NULL if allocation fails
  */
-mem_island_t Mem_CreateIsland(const char *name, size_t size, int tag);
+mem_island_t Mem_CreateIsland(const char *name, size_t size, int tag, mem_type_t type);
 
 /**
  * Create a sequential memory island.
@@ -118,7 +118,7 @@ mem_island_t Mem_CreateIsland(const char *name, size_t size, int tag);
  * @param tag   Tag associated with this island
  * @return      Handle to the new island, or NULL if no space remains
  */
-mem_island_t Mem_CreateSequentialIsland(size_t size, int tag);
+mem_island_t Mem_CreateSequentialIsland(const char *name, size_t size, int tag, mem_type_t type);
 
 /**
  * Allocate memory from a specific island.

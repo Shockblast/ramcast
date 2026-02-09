@@ -12,7 +12,8 @@
  */
 #define MAX_SINGLE_ALLOC_MB   8      /* Sanity check for massive allocations */
 #define KOS_HEAP_SAFETY_MARGIN (MEM_KB(64))  /* 64KB buffer for stray KOS allocations */
-#define STACK_SAFETY_MARGIN    (MEM_MB(1))   /* 1MB reserved for thread stacks (Quake uses 768KB) */
+#define STACK_SAFETY_MARGIN    (MEM_MB(1))   /* DEPRECATED: Use Mem_SetStackSafetyMargin() */
+#define RC_CONFIG_DEFAULT_STACK_MARGIN (MEM_MB(1))
 
 /* 
  * Hardware Constants
