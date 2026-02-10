@@ -74,9 +74,10 @@ function show_config {
 	print_header "Current Configuration"
 	echo "KOS_BASE:      ${KOS_BASE:-Not set}"
 	echo "KOS_PORTS:     ${KOS_PORTS:-Not set}"
-	echo "WITH_32MB_RAM: ${WITH_32MB_RAM:-no}"
+	echo "TARGET:        ${RAMCAST_TARGET:-emulator} (Default for tests/demo)"
 	echo "DEBUG:         ${DEBUG:-no}"
 	echo "WITH_GUARDS:   ${WITH_GUARDS:-yes}"
+	echo "LOGGING:       ${WITH_MEM_LOGGING:-no}"
 	echo ""
 }
 
@@ -86,11 +87,11 @@ function run_in_container() {
 }
 
 function task_lib {
-	print_header "Building libramcast.a..."
+	print_header "Building all ramcast library variants..."
 	run_in_container make clean
-	run_in_container make libramcast.a $@
-	print_header "Library built successfully!"
-	run_in_container ls -lh libramcast.a
+	run_in_container make libramcast.a libramcast_emu.a libramcast_std.a $@
+	print_header "Libraries built successfully!"
+	run_in_container ls -lh libramcast*.a
 }
 
 function task_test {
@@ -127,10 +128,10 @@ function task_clean {
 }
 
 function task_clean_lib {
-	print_header "Cleaning library..."
-	run_in_container rm -f libramcast.a
-	run_in_container rm -rf build/src/
-	print_header "Library cleaned!"
+	print_header "Cleaning libraries..."
+	run_in_container rm -f libramcast*.a
+	run_in_container rm -rf build/hw/ build/emu/ build/std/
+	print_header "Libraries cleaned!"
 }
 
 function task_clean_test {

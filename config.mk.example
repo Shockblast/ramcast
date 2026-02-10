@@ -14,22 +14,24 @@ ifndef KOS_PORTS
 KOS_PORTS := $(KOS_BASE)/../kos-ports
 endif
 
-# --- Hardware Target Selection ---
-# Usage: make RAMCAST_TARGET_HARDWARE=yes for real Dreamcast hardware (enables SQ/Sync)
-RAMCAST_TARGET_HARDWARE := no
+# --- Target Platform Configuration ---
+# This selects which library variant to use by default when building 
+# the internal tests and example demo (elf/*.elf).
+#
+# Options: 
+#   hardware: Real Dreamcast hardware (enables SQ and Sync barriers)
+#   emulator: Optimized for emulators (enables SQ, skips Sync barriers)
+#   generic:  Standard C fallback (no SH-4 specific instructions)
+RAMCAST_TARGET := emulator
 
-# --- Emulator Optimization ---
-# Usage: make RAMCAST_EMU_SQ=yes to force SQ usage on emulator (FAST but no synco)
-RAMCAST_EMU_SQ := no
-
-# --- Debug Options ---
-# Enable debug symbols
+# --- Security & Debug Options ---
+# Enable debug symbols (-g)
 DEBUG := no
 
-# Enable memory guard patterns (canaries)
+# Enable memory guard patterns (canaries) to detect overflows
 WITH_GUARDS := yes
 
-# Enable verbose memory logging
+# Enable verbose memory logging (significant performance impact)
 WITH_MEM_LOGGING := no
 
 # --- Build Directories ---
@@ -59,12 +61,6 @@ endif
 # Add verbose logging if enabled
 ifeq ($(WITH_MEM_LOGGING),yes)
 	CUSTOM_CFLAGS += -DMEM_VERBOSE_LOGGING
-endif
-
-# --- Hardware Target Selection ---
-# Usage: make RAMCAST_TARGET_HARDWARE=yes for real Dreamcast hardware (enables SQ/Sync)
-ifeq ($(RAMCAST_TARGET_HARDWARE),yes)
-	CUSTOM_CFLAGS += -DRAMCAST_TARGET_HARDWARE
 endif
 
 # --- Custom Libraries (optional) ---

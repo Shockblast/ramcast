@@ -107,14 +107,17 @@ Resolves a handle to a raw pointer.
 
 ## ⚡ Hardware Features
 
-### Configuration (`RAMCAST_TARGET_HARDWARE`)
-Controlled via `make RAMCAST_TARGET_HARDWARE=yes`.
-- **yes (Hardware)**: Enables `synco`, `ocbi`, and SQ burst writes.
-- **no (Emulator)**: Uses safe C-standard fallbacks.
+### Configuration (`RAMCAST_TARGET`)
+Controlled via `config.mk` or `make RAMCAST_TARGET=...`.
+- **`hardware`**: Enables `synco`, `ocbi`, and SQ burst writes for real console.
+- **`emulator`**: Optimized for Flycast/Redream. Uses SQ but skips slow synchronization.
+- **`generic`**: Safe C-standard fallbacks for max compatibility.
 
-### Emulator Optimization (`RAMCAST_EMU_SQ`)
-Controlled via `make RAMCAST_EMU_SQ=yes`.
-- **yes**: Forces SQ usage on emulators for performance testing (2.5x speedup), but disables `synco` to prevent crashes.
+### Library Variants
+The build system generates three separate libraries to suit different needs:
+- `libramcast.a`: Full hardware optimizations.
+- `libramcast_emu.a`: Emulator optimizations.
+- `libramcast_std.a`: Generic fallback.
 
 ### `Mem_ZeroSQ(void *dest, size_t size)`
 Zeroes memory using Store Queues. (Requires 32-byte alignment).
