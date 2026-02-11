@@ -84,6 +84,9 @@ void Mem_Upload8to16(
 /* Human-readable size formatting (e.g., "1.23 MB") */
 const char *mem_format_size(size_t bytes);
 
+/* Total Physical RAM Detected */
+size_t Mem_GetTotalRAM(void);
+
 /* Statistics */
 void Mem_Stats(void);
 size_t Mem_GetTotalUsed(void);
@@ -189,5 +192,13 @@ int Mem_CheckGuards(mem_island_t island);
  * @return  Number of corrupted islands found (0 for all OK)
  */
 int Mem_CheckAllGuards(void);
+
+/**
+ * Analyze fragmentation in the managed heap.
+ * 
+ * Returns a score from 0 (Perfect) to 100 (Critical).
+ * Populates debug info about largest free block if pointers are provided.
+ */
+int Mem_AnalyzeFragmentation(size_t *largest_free_block, size_t *total_free_bytes);
 
 #endif /* RAMCAST_MEMORY_H */

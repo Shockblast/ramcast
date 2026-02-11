@@ -255,3 +255,38 @@ MEM_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
 	}
 	return dead_count;
 }
+
+MEM_ATTR_COLD int Mem_AnalyzeFragmentation(size_t *out_largest, size_t *out_total) {
+	if (!fast_head) return 0;
+
+	size_t largest_free = 0;
+	size_t total_free = 0;
+	int free_blocks = 0;
+
+	mem_block_t *curr = fast_head;
+	while (curr) {
+		if (curr->free) {
+			free_blocks++;
+			total_free += curr->size;
+			if (curr->size > largest_free) {
+				largest_free = curr->size;
+			}
+		}
+		curr = curr->next;
+	}
+
+	if (out_largest) *out_largest = largest_free;
+	if (out_total) *out_total = total_free;
+
+	if (total_free == 0) return 0; /* Full but coherent */
+
+	/* 
+	 * Fragmentation Score = (1 - (LargestFree / TotalFree)) * 100
+	 * 
+	 * Example:
+	 *  Total Free: 1MB. Largest Block: 1MB. Score = 0 (Perfect)
+	 *  Total Free: 1MB. Largest Block: 100KB. Score = 90 (Bad)
+	 */
+	float ratio = (float)largest_free / (float)total_free;
+	return (int)((1.0f - ratio) * 100.0f);
+}

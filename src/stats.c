@@ -101,6 +101,13 @@ MEM_ATTR_COLD void Mem_Stats(void) {
 	RAMCAST_LOG("---------------------------------\n\n");
 }
 
+/* KOS Global */
+extern uint32_t _arch_mem_top;
+
+MEM_ATTR_HOT size_t Mem_GetTotalRAM(void) {
+	return (size_t)_arch_mem_top - RAM_BASE_ADDRESS;
+}
+
 MEM_ATTR_HOT size_t Mem_GetTotalUsed(void) {
 	size_t total = 0;
 	struct mem_island_s *curr = island_head;
