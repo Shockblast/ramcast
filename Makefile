@@ -27,11 +27,12 @@ include $(KOS_BASE)/Makefile.rules
 
 # --- Directories ---
 BIN_DIR   := elf
+LIB_DIR   := lib
 
 # --- Libraries ---
-TARGET_LIB     = libramcast.a
-TARGET_LIB_EMU = libramcast_emu.a
-TARGET_LIB_STD = libramcast_std.a
+TARGET_LIB     = $(LIB_DIR)/libramcast.a
+TARGET_LIB_EMU = $(LIB_DIR)/libramcast_emu.a
+TARGET_LIB_STD = $(LIB_DIR)/libramcast_std.a
 TARGET_EXAMPLE = $(BIN_DIR)/demo.elf
 
 # --- Object Directories ---
@@ -68,18 +69,24 @@ $(TARGET_LIB): $(OBJS_HW)
 	$(call print_cmd,AR[HW],$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(KOS_AR) rcs $@ $^
+	$(call print_cmd,STRIP,$@)
+	$(Q)$(KOS_STRIP) -g $@
 
 # Emulator Library
 $(TARGET_LIB_EMU): $(OBJS_EMU)
 	$(call print_cmd,AR[EMU],$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(KOS_AR) rcs $@ $^
+	$(call print_cmd,STRIP,$@)
+	$(Q)$(KOS_STRIP) -g $@
 
 # Standard Library
 $(TARGET_LIB_STD): $(OBJS_STD)
 	$(call print_cmd,AR[STD],$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(KOS_AR) rcs $@ $^
+	$(call print_cmd,STRIP,$@)
+	$(Q)$(KOS_STRIP) -g $@
 
 # Build tests
 # (Default to the library specified in config.mk via TARGET_SEL)
@@ -183,7 +190,7 @@ clean:
 	@echo "====> Cleaning build artifacts..."
 	$(Q)rm -rf $(BUILD_DIR)
 	$(Q)rm -rf $(BIN_DIR)
-	$(Q)rm -f $(TARGET_LIB) $(TARGET_LIB_EMU) $(TARGET_LIB_STD)
+	$(Q)rm -rf $(LIB_DIR)
 	$(Q)rm -f *.elf *.bin *.a
 
 # Clean everything including dependencies

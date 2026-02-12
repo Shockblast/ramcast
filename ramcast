@@ -91,7 +91,7 @@ function task_lib {
 	run_in_container make clean
 	run_in_container make libramcast.a libramcast_emu.a libramcast_std.a $@
 	print_header "Libraries built successfully!"
-	run_in_container ls -lh libramcast*.a
+	run_in_container ls -lh lib/libramcast*.a
 }
 
 function task_test {
@@ -129,7 +129,8 @@ function task_clean {
 
 function task_clean_lib {
 	print_header "Cleaning libraries..."
-	run_in_container rm -f libramcast*.a
+	run_in_container rm -f lib/libramcast*.a
+	run_in_container rmdir lib || true
 	run_in_container rm -rf build/hw/ build/emu/ build/std/
 	print_header "Libraries cleaned!"
 }
