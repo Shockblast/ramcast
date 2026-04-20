@@ -11,7 +11,7 @@ CONTAINER_NAME="KOSAIO"
 
 # Internal path to the project directory inside the container
 # Adjust this to match where you mount ramcast in the container
-PROJECT_DIR="/opt/projects/mcast_restore/ramcast"
+PROJECT_DIR="/opt/projects/ramcast"
 
 # Command to source the KOS environment inside the container
 SOURCE_ENV="source /opt/toolchains/dc/kos/environ.sh"

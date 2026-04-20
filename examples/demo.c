@@ -10,9 +10,9 @@ int main(int argc, char **argv) {
 	Mem_Init();
 	Mem_InitManagedHeap(MEM_MB(1)); /* 1MB for this demo */
 
-	mem_island_t world_island = Mem_CreateIsland("World", MEM_MB(2), 10);
-	Mem_CreateIsland("Graphics", MEM_MB(1), 20);
-	mem_island_t temp_island = Mem_CreateIsland("Temporary", MEM_KB(512), 30);
+	mem_island_t world_island = Mem_CreateIsland("World", MEM_MB(2), 10, ISL_STATIC);
+	Mem_CreateIsland("Graphics", MEM_MB(1), 20, ISL_STATIC);
+	mem_island_t temp_island = Mem_CreateIsland("Temporary", MEM_KB(512), 30, ISL_TRANSIENT);
 	
 	printf("\n--- Initial Stats ---\n");
 	Mem_Stats();

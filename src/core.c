@@ -86,7 +86,7 @@ MEM_ATTR_COLD void Mem_InitManagedHeap(size_t size) {
 /* Optimized Memory Operations Wrappers */
 void MEM_ATTR_HOT Mem_Set(void *dest, int val, size_t size) {
 	if (MEM_UNLIKELY(!dest)) return;
-	mem_zero_fast(dest, size);
+	mem_set_fast(dest, val, size);
 }
 
 void MEM_ATTR_HOT Mem_Copy(void *dest, const void *src, size_t size) {

@@ -29,7 +29,7 @@ void print_bar(double val, double max, const char *color) {
 
 void run_benchmark() {
 	/* Create a dedicated island for benchmarking to ensure we have space */
-	mem_island_t bench_island = Mem_CreateIsland("Bench", CHUNK_SIZE + 1024, 999);
+	mem_island_t bench_island = Mem_CreateIsland("Bench", (CHUNK_SIZE * 2) + 1024, 999, ISL_STATIC);
 	
 	uint8_t *buffer = (uint8_t *)Mem_IslandAlloc(bench_island, CHUNK_SIZE);
 	
@@ -50,7 +50,7 @@ void run_benchmark() {
 	/* --- TEST 1: Standard memset --- */
 	uint64_t start = timer_ns_gettime64();
 	for (int i=0; i<ITERATIONS; i++) {
-		Mem_Zero(buffer, CHUNK_SIZE);
+		memset(buffer, 0, CHUNK_SIZE);
 	}
 	uint64_t t_std = timer_ns_gettime64() - start;
 	double mb_sec_std = ((double)(CHUNK_SIZE * ITERATIONS) / (double)MEM_MB(1)) / ((double)t_std / 1000000000.0);
@@ -72,6 +72,39 @@ void run_benchmark() {
 	printf(C_BOLD "ramcast Mem_ZeroSQ (Store Queue):" C_RESET "\n");
 	print_bar(mb_sec_sq, mb_sec_sq * 1.2, C_GREEN);
 	printf(" %.2f MB/s " C_GREEN "(%.2fx Faster)" C_RESET "\n", mb_sec_sq, mb_sec_sq / mb_sec_std);
+
+	printf("\n" C_CYAN "-- COPY BENCHMARK --" C_RESET "\n");
+
+	uint8_t *src_buf = (uint8_t *)Mem_IslandAlloc(bench_island, CHUNK_SIZE);
+	if (!src_buf) {
+		printf(C_RED "ERROR: OOM for SRC buffer!\n" C_RESET);
+		Mem_DestroyIsland(bench_island);
+		return;
+	}
+
+	/* --- TEST 3: Standard memcpy --- */
+	start = timer_ns_gettime64();
+	for (int i=0; i<ITERATIONS; i++) {
+		memcpy(buffer, src_buf, CHUNK_SIZE);
+	}
+	uint64_t t_cpy_std = timer_ns_gettime64() - start;
+	double mb_sec_cpy_std = ((double)(CHUNK_SIZE * ITERATIONS) / (double)MEM_MB(1)) / ((double)t_cpy_std / 1000000000.0);
+
+	/* --- TEST 4: Hardware copy SQ (Mem_CopySQ) --- */
+	start = timer_ns_gettime64();
+	for (int i=0; i<ITERATIONS; i++) {
+		Mem_CopySQ(buffer, src_buf, CHUNK_SIZE);
+	}
+	uint64_t t_cpy_sq = timer_ns_gettime64() - start;
+	double mb_sec_cpy_sq = ((double)(CHUNK_SIZE * ITERATIONS) / (double)MEM_MB(1)) / ((double)t_cpy_sq / 1000000000.0);
+
+	printf(C_BOLD "Standard memcpy (CPU Cache):" C_RESET "\n");
+	print_bar(mb_sec_cpy_std, mb_sec_cpy_sq * 1.2 > mb_sec_cpy_std * 1.2 ? mb_sec_cpy_sq * 1.2 : mb_sec_cpy_std * 1.2, C_YELLOW);
+	printf(" %.2f MB/s\n\n", mb_sec_cpy_std);
+
+	printf(C_BOLD "ramcast Mem_CopySQ (Store Queue):" C_RESET "\n");
+	print_bar(mb_sec_cpy_sq, mb_sec_cpy_sq * 1.2 > mb_sec_cpy_std * 1.2 ? mb_sec_cpy_sq * 1.2 : mb_sec_cpy_std * 1.2, mb_sec_cpy_sq > mb_sec_cpy_std ? C_GREEN : C_RED);
+	printf(" %.2f MB/s " C_GREEN "(%.2fx relative to libc)" C_RESET "\n", mb_sec_cpy_sq, mb_sec_cpy_sq / mb_sec_cpy_std);
 	
 	printf("\n" C_CYAN "-- Analysis --" C_RESET "\n");
 	printf("SQ writes bypass L1 cache, preventing cache pollution.\n");

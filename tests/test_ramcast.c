@@ -19,7 +19,7 @@ void test_initialization() {
 
 void test_islands() {
 	printf("Testing Islands...\n");
-	mem_island_t island = Mem_CreateIsland("Test", 1024, 100);
+	mem_island_t island = Mem_CreateIsland("Test", 1024, 100, ISL_STATIC);
 	assert(island != NULL);
 	
 	void *ptr1 = Mem_IslandAlloc(island, 256);
@@ -55,7 +55,7 @@ void test_managed_heap() {
 
 void test_guards() {
 	printf("Testing Guards...\n");
-	mem_island_t island = Mem_CreateIsland("GuardTest", 1024, 200);
+	mem_island_t island = Mem_CreateIsland("GuardTest", 1024, 200, ISL_STATIC);
 	assert(Mem_CheckGuards(island) == 1);
 	
 	/* Manual corruption of start guard (middle of the guard zone) */

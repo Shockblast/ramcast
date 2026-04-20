@@ -116,13 +116,17 @@ static inline int MEM_ATTR_HOT mem_check_guards(const uint32_t *src, size_t coun
 #define MEM_PREFETCH_ALLOC_TARGET(uni) \
 	ram_pref((char *)(uni)->base + (uni)->used)
 
-static inline void MEM_ATTR_HOT mem_zero_fast(void *dest, size_t size) {
+static inline void MEM_ATTR_HOT mem_set_fast(void *dest, int val, size_t size) {
 #ifdef WITH_LIBFASTMEM
 	extern void memset_fast(void *dest, int val, size_t size);
-	memset_fast(dest, 0, size);
+	memset_fast(dest, val, size);
 #else
-	memset(dest, 0, size);
+	memset(dest, val, size);
 #endif
+}
+
+static inline void MEM_ATTR_HOT mem_zero_fast(void *dest, size_t size) {
+	mem_set_fast(dest, 0, size);
 }
 
 static inline void MEM_ATTR_HOT mem_copy_fast(void *dest, const void *src, size_t size) {

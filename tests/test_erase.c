@@ -14,7 +14,7 @@ void test_erase_logic() {
 	printf("  Initial heap data: %s\n", heap_data);
 
 	/* 2. Test Island Erase */
-	mem_island_t island = Mem_CreateIsland("EraseTest", 1024, TEST_TAG);
+	mem_island_t island = Mem_CreateIsland("EraseTest", 1024, TEST_TAG, ISL_STATIC);
 	char *island_data = (char *)Mem_IslandAlloc(island, BUFFER_SIZE);
 	strcpy(island_data, "ISLAND_SENSITIVE_INFO");
 	printf("  Initial island data: %s\n", island_data);
