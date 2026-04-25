@@ -15,6 +15,7 @@
 	- `RAMCAST_TARGET=hardware`: Unlocks `synco`, `ocbi`, and full SQ performance for real Dreamcast hardware.
 	- `RAMCAST_TARGET=emulator`: Optimized for Flycast/Redream. Uses SQ but skips slow synchronization barriers.
 	- `RAMCAST_TARGET=generic`: Safe C-standard fallbacks. No SH-4 specific instructions.
+	- `PLATFORM_PC`: **(New)** Native Linux/Host version. Uses system `malloc` with the same Island API. Perfect for GDB/Valgrind debugging on the host.
 - **Safety First**: Optional canary guards (`0xDEADBEEF`) detect buffer overflows instantly.
 
 ![Store Queue Benchmark](docs/sq_bench.png)
@@ -38,15 +39,20 @@ To install `ramcast` into your KallistiOS environment:
 git clone https://github.com/Shockblast/ramcast
 cd ramcast
 
-# Build and Install
+# Build for Dreamcast and Install
 make clean
 make install
+
+# Build for PC (Native Host)
+./ramcast pc
 ```
 
-This will install three library variants in `$KOS_BASE/addons/lib/dreamcast/`:
+This will generate the following library variants in `lib/` (and install DC variants in `$KOS_BASE/addons/lib/dreamcast/`):
 - `libramcast.a` (Hardware variant)
 - `libramcast_emu.a` (Emulator variant)
 - `libramcast_std.a` (Standard/Generic variant)
+- `libramcast_pc.a` (Native PC 16MB variant)
+- `libramcast_pc32.a` (Native PC 32MB variant)
 
 Headers will be copied to `$KOS_BASE/addons/include/`.
 
@@ -94,6 +100,7 @@ You can customize `ramcast` by editing `config.mk` or passing flags to `make`.
 | Flag               | Default    | Description                                                           |
 | ------------------ | ---------- | --------------------------------------------------------------------- |
 | `RAMCAST_TARGET`   | `emulator` | Target platform: `hardware`, `emulator`, or `generic`.                |
+| `WITH_32MB_RAM`   | `no`       | Target 32MB RAM mod (affects pool sizing on DC and PC).               |
 | `WITH_GUARDS`      | `yes`      | Enables memory corruption detection (Canaries).                       |
 | `DEBUG`            | `no`       | Builds with debug symbols (`-g`).                                     |
 | `WITH_MEM_LOGGING` | `no`       | Enables verbose memory logging (significant performance impact).       |

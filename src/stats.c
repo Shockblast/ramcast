@@ -1,9 +1,13 @@
 #include <stdio.h>
-#include <arch/arch.h>
+#include <stdlib.h>
 #include <unistd.h>
-#include <kos/dbgio.h>
 #include <ramcast.h>
 #include "ramcast_internal.h"
+
+#ifndef PLATFORM_PC
+#include <arch/arch.h>
+#include <kos/dbgio.h>
+#endif
 
 MEM_ATTR_COLD const char *mem_format_size(size_t bytes) {
 	static char bufs[4][32];
@@ -30,8 +34,8 @@ MEM_ATTR_COLD void Mem_Stats(void) {
 	}
 
 	RAMCAST_LOG("Total Available: %s\n", mem_format_size(mem_pool_total));
-	RAMCAST_LOG("Current Floor  : 0x%08x\n", (unsigned int)mem_current_floor);
-	RAMCAST_LOG("Stack Margin   : %s\n", mem_format_size(STACK_SAFETY_MARGIN));
+	RAMCAST_LOG("Current Floor  : 0x%p\n", (void*)mem_current_floor);
+	RAMCAST_LOG("Stack Margin   : %s\n", mem_format_size(ramcast_stack_margin));
 
 	RAMCAST_LOG("\nActive Islands:\n");
 	RAMCAST_LOG("%-16s %-6s %-6s %-12s %-12s %-6s\n", "Name", "Type", "Tag", "Used", "Size", "Usage");
@@ -44,7 +48,7 @@ MEM_ATTR_COLD void Mem_Stats(void) {
 	while (curr) {
 		/* Safety magic check */
 		if (curr->magic != MEM_ISLAND_MAGIC) {
-			RAMCAST_LOG("  [CORRUPT ISLAND ENTRY at %p]\n", curr);
+			RAMCAST_LOG("  [CORRUPT ISLAND ENTRY at %p]\n", (void*)curr);
 			break;
 		}
 
@@ -90,6 +94,7 @@ MEM_ATTR_COLD void Mem_Stats(void) {
 	            mem_percentage(total_transient_used, total_transient_size));
 	RAMCAST_LOG("----------------------------------------------------------------------\n");
 	
+#ifndef PLATFORM_PC
 	size_t floor_used = mem_current_floor - mem_pool;
 	size_t kos_overhead = mem_pool - (uint8_t *)RAM_BASE_ADDRESS;
 
@@ -98,14 +103,22 @@ MEM_ATTR_COLD void Mem_Stats(void) {
 	RAMCAST_LOG("Total Reserved : %s (%.1f%% of total)\n", 
 			   mem_format_size(floor_used + kos_overhead),
 			   mem_percentage(floor_used + kos_overhead, mem_pool_total + kos_overhead));
+#else
+	RAMCAST_LOG("PC Emulation Mode\n");
+#endif
 	RAMCAST_LOG("---------------------------------\n\n");
 }
 
-/* KOS Global */
+#ifndef PLATFORM_PC
 extern uint32_t _arch_mem_top;
+#endif
 
 MEM_ATTR_HOT size_t Mem_GetTotalRAM(void) {
+#ifndef PLATFORM_PC
 	return (size_t)_arch_mem_top - RAM_BASE_ADDRESS;
+#else
+	return 32 * 1024 * 1024;
+#endif
 }
 
 MEM_ATTR_HOT size_t Mem_GetTotalUsed(void) {
@@ -173,8 +186,9 @@ MEM_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
 }
 
 MEM_ATTR_COLD void Mem_DumpMap(void) {
+#ifndef PLATFORM_PC
 	const int SECTORS_PER_LINE = 8;
-	const size_t SECTOR_SIZE = MEM_KB(128); /* 128KB per sector */
+	const size_t SECTOR_SIZE = 128 * 1024; /* 128KB per sector */
 	/* Cache boundaries to avoid calling sbrk(0) repeatedly */
 	extern char end[];
 	uintptr_t linker_end = (uintptr_t)end;
@@ -183,9 +197,9 @@ MEM_ATTR_COLD void Mem_DumpMap(void) {
 	uintptr_t stack_boundary = mem_top - ramcast_stack_margin;
 
 	const size_t RAM_TOTAL = (mem_top - RAM_BASE_ADDRESS);
-	const int TOTAL_MB = (RAM_TOTAL + MEM_MB(1) - 1) / MEM_MB(1);
+	const int TOTAL_MB = (RAM_TOTAL + (1024*1024) - 1) / (1024*1024);
 
-	dbgio_printf("\n--- Physical RAM Map (%zuMB Grid) ---\n", RAM_TOTAL / MEM_MB(1));
+	dbgio_printf("\n--- Physical RAM Map (%zuMB Grid) ---\n", RAM_TOTAL / (1024*1024));
 	dbgio_printf("Legend: [B]inary, [H]eap(KOS), [I]sland, [M]anaged, [f]ree, [S]tack, [.]Empty\n");
 	dbgio_printf("Line = 1MB | Character = 128KB\n\n");
 
@@ -193,7 +207,7 @@ MEM_ATTR_COLD void Mem_DumpMap(void) {
 		dbgio_printf("%02dMB: [", mb);
 		
 		for (int s = 0; s < SECTORS_PER_LINE; s++) {
-			uintptr_t addr = RAM_BASE_ADDRESS + (mb * MEM_MB(1)) + (s * SECTOR_SIZE);
+			uintptr_t addr = RAM_BASE_ADDRESS + (mb * (1024*1024)) + (s * SECTOR_SIZE);
 			char c = '.';
 
 			/* 1. Binary / KOS Static Area */
@@ -237,6 +251,9 @@ MEM_ATTR_COLD void Mem_DumpMap(void) {
 		if ((mb + 1) % 4 == 0) dbgio_printf("\n"); /* Group every 4MB for better layout */
 	}
 	dbgio_printf("\n-------------------------------\n\n");
+#else
+	printf("Mem_DumpMap: Physical map visualization is disabled in PC emulation.\n");
+#endif
 }
 
 MEM_ATTR_COLD void Mem_Check(const char *label) {
@@ -247,7 +264,7 @@ MEM_ATTR_COLD void Mem_Check(const char *label) {
 	while (curr) {
 		if (MEM_UNLIKELY(curr->magic != MEM_BLOCK_MAGIC || curr->sentinel != MEM_BLOCK_SENTINEL)) {
 			RAMCAST_LOG("\n[RAMCAST ERROR] Mem_Check(%s) found corruption!\n", label);
-			RAMCAST_LOG("  At Address: %p\n", curr);
+			RAMCAST_LOG("  At Address: %p\n", (void*)curr);
 			RAMCAST_LOG("  Magic   : 0x%08X (Expected 0x%08X)\n", (unsigned int)curr->magic, (unsigned int)MEM_BLOCK_MAGIC);
 			RAMCAST_LOG("  Sentinel: 0x%08X (Expected 0x%08X)\n", (unsigned int)curr->sentinel, (unsigned int)MEM_BLOCK_SENTINEL);
 			RAMCAST_LOG("  Tag     : %d\n", curr->tag);
@@ -256,9 +273,9 @@ MEM_ATTR_COLD void Mem_Check(const char *label) {
 		}
 		if (MEM_UNLIKELY(curr->prev != prev)) {
 			 RAMCAST_LOG("\n[RAMCAST ERROR] Mem_Check(%s) Broken Linkage!\n", label);
-			 RAMCAST_LOG("  At Address: %p\n", curr);
-			 RAMCAST_LOG("  Curr->prev: %p\n", curr->prev);
-			 RAMCAST_LOG("  Actual prev: %p\n", prev);
+			 RAMCAST_LOG("  At Address: %p\n", (void*)curr);
+			 RAMCAST_LOG("  Curr->prev: %p\n", (void*)curr->prev);
+			 RAMCAST_LOG("  Actual prev: %p\n", (void*)prev);
 			 RAMCAST_ERROR(1, "Heap check failed.\n");
 		}
 		prev = curr;

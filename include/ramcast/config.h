@@ -11,6 +11,7 @@
  * Safety Margins
  */
 #define MAX_SINGLE_ALLOC_MB   8      /* Sanity check for massive allocations */
+#ifndef PLATFORM_PC
 #define KOS_HEAP_SAFETY_MARGIN (MEM_KB(64))  /* 64KB buffer for stray KOS allocations */
 #define STACK_SAFETY_MARGIN    (MEM_MB(1))   /* DEPRECATED: Use Mem_SetStackSafetyMargin() */
 #define RC_CONFIG_DEFAULT_STACK_MARGIN (MEM_MB(1))
@@ -20,6 +21,13 @@
  */
 #define RAM_BASE_ADDRESS      0x8c000000
 #define SH4_CACHE_LINE        32
+#else
+#define KOS_HEAP_SAFETY_MARGIN 0
+#define STACK_SAFETY_MARGIN    (32 * 1024)
+#define RC_CONFIG_DEFAULT_STACK_MARGIN (32 * 1024)
+#define RAM_BASE_ADDRESS      0
+#define SH4_CACHE_LINE        32
+#endif
 
 /* 
  * DEFAULT_SYSTEM_HEAP_SIZE

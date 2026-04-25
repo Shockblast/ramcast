@@ -12,6 +12,11 @@
 /* Forward Declarations & Types                  */
 /* ============================================= */
 
+#ifndef PLATFORM_PC
+#include <arch/arch.h>
+#include <dc/sq.h>
+#endif
+
 #define MEM_BLOCK_MAGIC    0x4D454D42  /* "MEMB" */
 #define MEM_BLOCK_SENTINEL 0xDEADBEEF
 #define MEM_ISLAND_MAGIC   0x49534C44  /* "ISLD" */
@@ -23,7 +28,11 @@
 #define MEM_CANARY_VALUE   0xDEADCAFE
 #define MEM_CANARY_SIZE    4
 
+#define SH4_CACHE_LINE 32
+
+#ifndef ALIGN_32
 #define ALIGN_32(x) (((x) + (SH4_CACHE_LINE - 1)) & ~(SH4_CACHE_LINE - 1))
+#endif
 
 /* Managed Heap Block */
 typedef struct mem_block_s {

@@ -35,22 +35,31 @@
 /* Store Queue Address Mask: Bits [25:5] are used to map to the SQ area */
 #define SH4_SQ_ADDR_MASK    0x03ffffe0
 
+#ifndef PLATFORM_PC
 static MEM_ATTR_INLINE void ram_pref(const void *addr) {
 	__asm__ __volatile__("pref @%0" : : "r" (addr));
 }
+#else
+static MEM_ATTR_INLINE void ram_pref(const void *addr) { (void)addr; }
+#endif
 
 /**
  * Flush a Store Queue to memory.
  * addr must be the destination address in RAM.
  */
+#ifndef PLATFORM_PC
 static MEM_ATTR_INLINE void ram_sq_flush(const void *addr) {
 	__asm__ __volatile__("pref @%0" : : "r" ((uint32_t)SH4_SQ_BASE | ((uintptr_t)addr & SH4_SQ_ADDR_MASK)) : "memory");
 }
+#else
+static MEM_ATTR_INLINE void ram_sq_flush(const void *addr) { (void)addr; }
+#endif
 
 /**
  * Invalidate a range of the operand cache.
  * Forces the CPU to re-read data from RAM.
  */
+#ifndef PLATFORM_PC
 static MEM_ATTR_INLINE void ram_cache_inval(void *start, size_t size) {
 	uint32_t addr = (uint32_t)start & ~31;
 	size_t count = (size + 31) >> 5;
@@ -60,16 +69,17 @@ static MEM_ATTR_INLINE void ram_cache_inval(void *start, size_t size) {
 		addr += 32;
 	}
 }
+#else
+static MEM_ATTR_INLINE void ram_cache_inval(void *start, size_t size) { (void)start; (void)size; }
+#endif
 
 /* Memory barriers */
 #define MEM_COMPILER_BARRIER() __asm__ __volatile__("" ::: "memory")
 
-#ifdef RAMCAST_USE_SYNCO
-	/* Real Hardware: Full Sync */
+#ifndef PLATFORM_PC
 	#define MEM_BARRIER()          __asm__ __volatile__("synco" ::: "memory")
 	#define SH4_SYNCO()            __asm__ __volatile__("synco" ::: "memory")
 #else
-	/* Emulator / Software: Compiler barrier only */
 	#define MEM_BARRIER()          MEM_COMPILER_BARRIER()
 	#define SH4_SYNCO()            MEM_COMPILER_BARRIER()
 #endif

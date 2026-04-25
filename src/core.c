@@ -51,9 +51,11 @@ MEM_ATTR_COLD void Mem_Init(void) {
 	island_head = NULL;
 	island_tail = NULL;
 
+#ifndef PLATFORM_PC
 	/* Initialize Store Queues: Map both SQ0 and SQ1 to Main RAM Area */
 	SH4_QACR0 = SH4_QACR_AREA_RAM; 
 	SH4_QACR1 = SH4_QACR_AREA_RAM;
+#endif
 
 	RAMCAST_LOG("ramcast: Memory scavenger claimed %zu KB at 0x%08x\n",
 			audit_size / 1024, (unsigned int)audit_start);

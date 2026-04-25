@@ -1,6 +1,9 @@
 #ifndef RAMCAST_RAMCAST_H
 #define RAMCAST_RAMCAST_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 /*
  * ramcast - Modular Memory Manager for Sega Dreamcast
  * Master Header

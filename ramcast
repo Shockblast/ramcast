@@ -115,6 +115,14 @@ function task_all {
 	print_header "Build complete! Check the elf/ folder for executables."
 }
 
+function task_pc {
+	print_header "Building ramcast for PC (16MB and 32MB Variants)..."
+	make clean
+	make pc $@
+	print_header "PC Libraries built successfully!"
+	ls -lh lib/libramcast_pc*.a
+}
+
 function task_install {
 	print_header "Installing ramcast as KOS addon..."
 	run_in_container make install $@
@@ -212,6 +220,9 @@ case "$CMD" in
 		;;
 	all)
 		task_all $MAKE_OPTS
+		;;
+	pc)
+		task_pc $MAKE_OPTS
 		;;
 	install)
 		task_install $MAKE_OPTS

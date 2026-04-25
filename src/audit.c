@@ -1,14 +1,38 @@
+#ifndef PLATFORM_PC
 #include <arch/arch.h>
+#endif
 #include <ramcast.h>
 #include <ramcast/audit.h>
 #include <stdio.h>
-
+#include <stdlib.h>
 #include <unistd.h>
+
+#ifndef PLATFORM_PC
+#include <arch/arch.h>
+#endif
 
 /* Linker symbol for end of program data */
 extern char end[];
 
 MEM_ATTR_COLD void ram_audit(uintptr_t *start, size_t *size, size_t stack_margin) {
+#ifdef PLATFORM_PC
+	/* PC Simulation: Support both 16MB and 32MB mods */
+	#ifdef DC_RAM_32MB
+		*size = MEM_MB(32);
+	#else
+		*size = MEM_MB(16);
+	#endif
+
+	*start = (uintptr_t)malloc(*size);
+	if (!*start) {
+		perror("ram_audit: malloc failed");
+		exit(1);
+	}
+	printf("\n--- ramcast PC Simulation Audit ---\n");
+	printf("  Pool Start    : 0x%p\n", (void*)*start);
+	printf("  User Available: %s\n", mem_format_size(*size));
+	printf("------------------------------\n");
+#else
 	uintptr_t linker_end = (uintptr_t)end;
 	
 	/* 
@@ -29,7 +53,7 @@ MEM_ATTR_COLD void ram_audit(uintptr_t *start, size_t *size, size_t stack_margin
 	floor += KOS_HEAP_SAFETY_MARGIN;
 	
 	/* Align floor to cache lines for performance */
-	floor = (uintptr_t)MEM_ALIGN_UP(floor, SH4_CACHE_LINE);
+	floor = (uintptr_t)(((floor) + (SH4_CACHE_LINE - 1)) & ~(SH4_CACHE_LINE - 1));
 	
 	/* Leave room at the top for the system stack */
 	ceiling -= stack_margin;
@@ -53,4 +77,5 @@ MEM_ATTR_COLD void ram_audit(uintptr_t *start, size_t *size, size_t stack_margin
 	printf("  KOS + Binary  : %s\n", mem_format_size(floor - RAM_BASE_ADDRESS));
 	printf("  User Available: %s\n", mem_format_size(*size));
 	printf("------------------------------\n");
+#endif
 }

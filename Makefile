@@ -23,7 +23,9 @@ endef
 include objs.mk
 
 # KOS Rules (provides KOS_CC, KOS_CFLAGS, KOS_LDFLAGS, KOS_LIBS, etc.)
+ifdef KOS_BASE
 include $(KOS_BASE)/Makefile.rules
+endif
 
 # --- Directories ---
 BIN_DIR   := elf
@@ -200,7 +202,37 @@ cleanall: clean
 	${Q}echo "Deep clean complete!"
 
 # ------------------------------------------------------ #
-# Phony Targets                                          #
+# PC Build Rules (Linux/host)                            #
 # ------------------------------------------------------ #
 
-.PHONY: all test example config clean cleanall install uninstall
+PC16_BUILD_DIR := $(BUILD_DIR)/pc16
+PC32_BUILD_DIR := $(BUILD_DIR)/pc32
+PC16_LIB       := $(LIB_DIR)/libramcast_pc.a
+PC32_LIB       := $(LIB_DIR)/libramcast_pc32.a
+PC_BASE_CFLAGS := -I$(INC_DIR) -DPLATFORM_PC -DRAMCAST_EMULATOR_MODE -g -O2 -fPIC -Wall
+
+pc: $(PC16_LIB) $(PC32_LIB)
+
+# PC 16MB Variant
+$(PC16_LIB): $(addprefix $(PC16_BUILD_DIR)/,$(LIB_OBJS))
+	$(call print_cmd,AR[PC16],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)ar rcs $@ $^
+
+$(PC16_BUILD_DIR)/%.o: %.c
+	$(call print_cmd,CC[PC16],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)gcc -c $(PC_BASE_CFLAGS) -MMD -MP -o $@ $<
+
+# PC 32MB Variant
+$(PC32_LIB): $(addprefix $(PC32_BUILD_DIR)/,$(LIB_OBJS))
+	$(call print_cmd,AR[PC32],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)ar rcs $@ $^
+
+$(PC32_BUILD_DIR)/%.o: %.c
+	$(call print_cmd,CC[PC32],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)gcc -c $(PC_BASE_CFLAGS) -DDC_RAM_32MB -MMD -MP -o $@ $<
+
+.PHONY: all test example config clean cleanall install uninstall pc

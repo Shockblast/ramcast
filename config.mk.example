@@ -7,7 +7,10 @@
 # If not set, provide an error message
 
 ifndef KOS_BASE
-$(error KOS_BASE is not set. Please source your KOS environment or use the ./ramcast script)
+    # Only error if we are NOT building for PC or cleaning
+    ifeq ($(filter pc clean cleanall,$(MAKECMDGOALS)),)
+        $(error KOS_BASE is not set. Please source your KOS environment or use the ./ramcast script)
+    endif
 endif
 
 ifndef KOS_PORTS
@@ -31,8 +34,12 @@ DEBUG := no
 # Enable memory guard patterns (canaries) to detect overflows
 WITH_GUARDS := yes
 
-# Enable verbose memory logging (significant performance impact)
+# Enable verbose memory logging
 WITH_MEM_LOGGING := no
+
+# --- Hardware Mods ---
+# Enable this if you are targeting a 32MB RAM modded Dreamcast
+WITH_32MB_RAM := no
 
 # --- Build Directories ---
 BUILD_DIR := build
@@ -61,6 +68,11 @@ endif
 # Add verbose logging if enabled
 ifeq ($(WITH_MEM_LOGGING),yes)
 	CUSTOM_CFLAGS += -DMEM_VERBOSE_LOGGING
+endif
+
+# Add 32MB RAM flag if enabled
+ifeq ($(WITH_32MB_RAM),yes)
+	CUSTOM_CFLAGS += -DDC_RAM_32MB
 endif
 
 # --- Custom Libraries (optional) ---
