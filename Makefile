@@ -171,6 +171,7 @@ KOS_ADDONS_DIR ?= $(KOS_BASE)/addons
 install: $(TARGET_LIB) $(TARGET_LIB_EMU) $(TARGET_LIB_STD)
 	@echo "====> Installing to $(KOS_ADDONS_DIR)..."
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/dreamcast
+	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/pc
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include/ramcast
 	$(Q)cp $(TARGET_LIB) $(KOS_ADDONS_DIR)/lib/dreamcast/
@@ -178,11 +179,15 @@ install: $(TARGET_LIB) $(TARGET_LIB_EMU) $(TARGET_LIB_STD)
 	$(Q)cp $(TARGET_LIB_STD) $(KOS_ADDONS_DIR)/lib/dreamcast/
 	$(Q)cp $(INC_DIR)/ramcast.h $(KOS_ADDONS_DIR)/include/
 	$(Q)cp $(INC_DIR)/ramcast/*.h $(KOS_ADDONS_DIR)/include/ramcast/
-	@echo "✅ Installed ramcast variants in $(KOS_ADDONS_DIR)!"
+	@# Install PC variants if they exist
+	$(Q)[ -f $(PC16_LIB) ] && cp $(PC16_LIB) $(KOS_ADDONS_DIR)/lib/pc/ || true
+	$(Q)[ -f $(PC32_LIB) ] && cp $(PC32_LIB) $(KOS_ADDONS_DIR)/lib/pc/ || true
+	@echo "✅ Installed ramcast variants (DC and PC) in $(KOS_ADDONS_DIR)!"
 
 uninstall:
 	@echo "====> Uninstalling ramcast..."
 	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast*.a
+	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/pc/libramcast*.a
 	$(Q)rm -f $(KOS_ADDONS_DIR)/include/ramcast.h
 	$(Q)rm -rf $(KOS_ADDONS_DIR)/include/ramcast
 	@echo "🗑️  Uninstalled."
