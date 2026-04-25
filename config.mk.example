@@ -37,9 +37,6 @@ WITH_GUARDS := yes
 # Enable verbose memory logging
 WITH_MEM_LOGGING := no
 
-# --- Hardware Mods ---
-# Enable this if you are targeting a 32MB RAM modded Dreamcast
-WITH_32MB_RAM := no
 
 # --- Build Directories ---
 BUILD_DIR := build
@@ -70,10 +67,6 @@ ifeq ($(WITH_MEM_LOGGING),yes)
 	CUSTOM_CFLAGS += -DMEM_VERBOSE_LOGGING
 endif
 
-# Add 32MB RAM flag if enabled
-ifeq ($(WITH_32MB_RAM),yes)
-	CUSTOM_CFLAGS += -DDC_RAM_32MB
-endif
 
 # --- Custom Libraries (optional) ---
 CUSTOM_LIBS :=

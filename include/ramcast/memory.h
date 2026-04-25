@@ -5,7 +5,7 @@
 #include "sh4.h"
 
 /* Initialize the memory manager. Must be called at startup. */
-void Mem_Init(void);
+void Mem_Init(size_t initial_size);
 
 /* Initialize a managed heap island for general purpose allocations */
 void Mem_InitManagedHeap(size_t size);

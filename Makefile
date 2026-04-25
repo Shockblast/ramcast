@@ -168,7 +168,7 @@ config:
 
 KOS_ADDONS_DIR ?= $(KOS_BASE)/addons
 
-install: $(TARGET_LIB) $(TARGET_LIB_EMU) $(TARGET_LIB_STD)
+install: $(TARGET_LIB) $(TARGET_LIB_EMU) $(TARGET_LIB_STD) pc
 	@echo "====> Installing to $(KOS_ADDONS_DIR)..."
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/dreamcast
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/pc
@@ -179,9 +179,8 @@ install: $(TARGET_LIB) $(TARGET_LIB_EMU) $(TARGET_LIB_STD)
 	$(Q)cp $(TARGET_LIB_STD) $(KOS_ADDONS_DIR)/lib/dreamcast/
 	$(Q)cp $(INC_DIR)/ramcast.h $(KOS_ADDONS_DIR)/include/
 	$(Q)cp $(INC_DIR)/ramcast/*.h $(KOS_ADDONS_DIR)/include/ramcast/
-	@# Install PC variants if they exist
-	$(Q)[ -f $(PC16_LIB) ] && cp $(PC16_LIB) $(KOS_ADDONS_DIR)/lib/pc/ || true
-	$(Q)[ -f $(PC32_LIB) ] && cp $(PC32_LIB) $(KOS_ADDONS_DIR)/lib/pc/ || true
+	@# Install PC variant if it exists
+	$(Q)[ -f $(PC_LIB) ] && cp $(PC_LIB) $(KOS_ADDONS_DIR)/lib/pc/ || true
 	@echo "✅ Installed ramcast variants (DC and PC) in $(KOS_ADDONS_DIR)!"
 
 uninstall:
@@ -206,38 +205,24 @@ cleanall: clean
 	${Q}find . -name "*.d" -delete
 	${Q}echo "Deep clean complete!"
 
-# ------------------------------------------------------ #
-# PC Build Rules (Linux/host)                            #
+# PC Build Rules (Linux/host)
 # ------------------------------------------------------ #
 
-PC16_BUILD_DIR := $(BUILD_DIR)/pc16
-PC32_BUILD_DIR := $(BUILD_DIR)/pc32
-PC16_LIB       := $(LIB_DIR)/libramcast_pc.a
-PC32_LIB       := $(LIB_DIR)/libramcast_pc32.a
+PC_BUILD_DIR := $(BUILD_DIR)/pc
+PC_LIB       := $(LIB_DIR)/libramcast_pc.a
 PC_BASE_CFLAGS := -I$(INC_DIR) -DPLATFORM_PC -DRAMCAST_EMULATOR_MODE -g -O2 -fPIC -Wall
 
-pc: $(PC16_LIB) $(PC32_LIB)
+pc: $(PC_LIB)
 
-# PC 16MB Variant
-$(PC16_LIB): $(addprefix $(PC16_BUILD_DIR)/,$(LIB_OBJS))
-	$(call print_cmd,AR[PC16],$@)
+# PC Generic Library
+$(PC_LIB): $(addprefix $(PC_BUILD_DIR)/,$(LIB_OBJS))
+	$(call print_cmd,AR[PC],$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)ar rcs $@ $^
 
-$(PC16_BUILD_DIR)/%.o: %.c
-	$(call print_cmd,CC[PC16],$<)
+$(PC_BUILD_DIR)/%.o: %.c
+	$(call print_cmd,CC[PC],$<)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)gcc -c $(PC_BASE_CFLAGS) -MMD -MP -o $@ $<
-
-# PC 32MB Variant
-$(PC32_LIB): $(addprefix $(PC32_BUILD_DIR)/,$(LIB_OBJS))
-	$(call print_cmd,AR[PC32],$@)
-	$(Q)mkdir -p $(dir $@)
-	$(Q)ar rcs $@ $^
-
-$(PC32_BUILD_DIR)/%.o: %.c
-	$(call print_cmd,CC[PC32],$<)
-	$(Q)mkdir -p $(dir $@)
-	$(Q)gcc -c $(PC_BASE_CFLAGS) -DDC_RAM_32MB -MMD -MP -o $@ $<
 
 .PHONY: all test example config clean cleanall install uninstall pc

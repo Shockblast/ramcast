@@ -4,7 +4,7 @@
 #include "ramcast_internal.h"
 
 MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(const char *name, size_t size, int tag, mem_type_t type) {
-	if (MEM_UNLIKELY(!mem_pool)) Mem_Init();
+	if (MEM_UNLIKELY(!mem_pool)) Mem_Init(0);
 
 	/* Align size to 32 bytes */
 	size = ALIGN_32(size);

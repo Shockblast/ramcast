@@ -14,14 +14,14 @@
 /* Linker symbol for end of program data */
 extern char end[];
 
-MEM_ATTR_COLD void ram_audit(uintptr_t *start, size_t *size, size_t stack_margin) {
+MEM_ATTR_COLD void ram_audit(uintptr_t *start, size_t *size, size_t stack_margin, size_t requested_size) {
 #ifdef PLATFORM_PC
-	/* PC Simulation: Support both 16MB and 32MB mods */
-	#ifdef DC_RAM_32MB
-		*size = MEM_MB(32);
-	#else
-		*size = MEM_MB(16);
-	#endif
+	/* PC Simulation: Use the size requested at runtime (via Mem_Init) 
+	 * or default to 32MB if not specified. */
+	if (requested_size == 0) {
+		requested_size = MEM_MB(32);
+	}
+	*size = requested_size;
 
 	*start = (uintptr_t)malloc(*size);
 	if (!*start) {

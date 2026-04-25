@@ -6,7 +6,7 @@
 
 void test_initialization() {
 	printf("Testing Initialization...\n");
-	Mem_Init();
+	Mem_Init(0);
 	/* Allocate something to ensure usage > 0 */
 	void *p = Mem_Alloc(1024);
 	assert(p != NULL);
@@ -74,7 +74,7 @@ void test_guards() {
 int main() {
 	printf("========== ramcast Unit Tests ==========\n");
 	
-	Mem_Init();
+	Mem_Init(0);
 	Mem_InitManagedHeap(1024 * 1024);
 	
 	test_initialization();

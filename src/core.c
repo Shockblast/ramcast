@@ -30,14 +30,14 @@ void Mem_SetStackSafetyMargin(size_t size) {
 	ramcast_stack_margin = size;
 }
 
-MEM_ATTR_COLD void Mem_Init(void) {
+MEM_ATTR_COLD void Mem_Init(size_t initial_size) {
 	uintptr_t audit_start;
 	size_t audit_size;
 	
 	if (mem_pool) return;
 
-	/* Perform memory scavenger audit with configured stack margin */
-	ram_audit(&audit_start, &audit_size, ramcast_stack_margin);
+	/* Perform memory scavenger audit with configured stack margin and requested size */
+	ram_audit(&audit_start, &audit_size, ramcast_stack_margin, initial_size);
 	
 	if (MEM_UNLIKELY(audit_size == 0)) {
 		RAMCAST_ERROR(1, "Mem_Init: Audit failed. No memory available!\n");
@@ -62,7 +62,7 @@ MEM_ATTR_COLD void Mem_Init(void) {
 }
 
 MEM_ATTR_COLD void Mem_InitManagedHeap(size_t size) {
-	if (MEM_UNLIKELY(!mem_pool)) Mem_Init();
+	if (MEM_UNLIKELY(!mem_pool)) Mem_Init(0);
 	if (fast_head) return; /* Already initialized */
 
 	if (size == 0) size = DEFAULT_SYSTEM_HEAP_SIZE;

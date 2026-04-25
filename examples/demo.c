@@ -7,7 +7,7 @@ int main(int argc, char **argv) {
 	printf("--- ramcast Demo Initialization ---\n");
 	
 	/* 1. Initialize System & Managed Heap explicitly */
-	Mem_Init();
+	Mem_Init(0);
 	Mem_InitManagedHeap(MEM_MB(1)); /* 1MB for this demo */
 
 	mem_island_t world_island = Mem_CreateIsland("World", MEM_MB(2), 10, ISL_STATIC);

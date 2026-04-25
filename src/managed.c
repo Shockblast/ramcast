@@ -5,7 +5,7 @@
 
 /* Internal helper for Tagged Allocation */
 static MEM_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
-	if (MEM_UNLIKELY(!mem_pool)) Mem_Init();
+	if (MEM_UNLIKELY(!mem_pool)) Mem_Init(0);
 	
 	/* Removed Mem_Check for performance in hot path */
 

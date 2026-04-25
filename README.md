@@ -51,8 +51,7 @@ This will generate the following library variants in `lib/` (and install DC vari
 - `libramcast.a` (Hardware variant)
 - `libramcast_emu.a` (Emulator variant)
 - `libramcast_std.a` (Standard/Generic variant)
-- `libramcast_pc.a` (Native PC 16MB variant)
-- `libramcast_pc32.a` (Native PC 32MB variant)
+- `libramcast_pc.a` (Native PC variant, size defined at runtime)
 
 Headers will be copied to `$KOS_BASE/addons/include/`.
 
@@ -70,8 +69,8 @@ KOS_LIBS += -lramcast_emu
 #include <ramcast.h>
 
 int main() {
-		// 1. Initialize the system (Claims all free RAM)
-		Mem_Init();
+		// 1. Initialize the system (DC: 0 = all RAM, PC: specify size)
+		Mem_Init(MEM_MB(16)); 
 
 		// 2. Create an Island for Level Data
 		mem_island_t level_pool = Mem_CreateIsland("Level1", MEM_MB(2), RC_TAG_LEVEL);
