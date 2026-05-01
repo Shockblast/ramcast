@@ -15,6 +15,15 @@
 #ifndef PLATFORM_PC
 #include <arch/arch.h>
 #include <dc/sq.h>
+#define MANAGED_LOCK()
+#define MANAGED_UNLOCK()
+#else
+#include <pthread.h>
+extern pthread_mutex_t managed_mutex;
+#define RAMCAST_LOCK() pthread_mutex_lock(&managed_mutex)
+#define RAMCAST_UNLOCK() pthread_mutex_unlock(&managed_mutex)
+#define MANAGED_LOCK() RAMCAST_LOCK()
+#define MANAGED_UNLOCK() RAMCAST_UNLOCK()
 #endif
 
 #define MEM_BLOCK_MAGIC    0x4D454D42  /* "MEMB" */

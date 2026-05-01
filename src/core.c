@@ -15,6 +15,10 @@ mem_block_t *fast_head = NULL;
 int in_mem_check = 0;
 void (*ramcast_print_func)(const char *, ...) = NULL;
 
+#ifdef PLATFORM_PC
+pthread_mutex_t managed_mutex;
+#endif
+
 void Mem_SetPrintFunc(void (*func)(const char *, ...)) {
 	ramcast_print_func = func;
 }
@@ -59,6 +63,14 @@ MEM_ATTR_COLD void Mem_Init(size_t initial_size) {
 
 	RAMCAST_LOG("ramcast: Memory scavenger claimed %zu KB at 0x%08x\n",
 			audit_size / 1024, (unsigned int)audit_start);
+
+#ifdef PLATFORM_PC
+	pthread_mutexattr_t attr;
+	pthread_mutexattr_init(&attr);
+	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+	pthread_mutex_init(&managed_mutex, &attr);
+	pthread_mutexattr_destroy(&attr);
+#endif
 }
 
 MEM_ATTR_COLD void Mem_InitManagedHeap(size_t size) {

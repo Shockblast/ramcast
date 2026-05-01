@@ -5,7 +5,10 @@
 
 /* Internal helper for Tagged Allocation */
 static MEM_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
-	if (MEM_UNLIKELY(!mem_pool)) Mem_Init(0);
+	MANAGED_LOCK();
+	if (MEM_UNLIKELY(!mem_pool)) {
+		Mem_Init(0);
+	}
 	
 	/* Removed Mem_Check for performance in hot path */
 
@@ -43,6 +46,7 @@ static MEM_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 
 	if (MEM_UNLIKELY(!best)) {
 		RAMCAST_LOG("Mem_Alloc: Out of Managed memory! Req: %u, Tag: %d\n", (unsigned int)size, tag);
+		MANAGED_UNLOCK();
 		return NULL;
 	}
 
@@ -146,15 +150,21 @@ MEM_ATTR_MALLOC char *Mem_StrDup(const char *str) {
 
 void MEM_ATTR_HOT Mem_Free(void *ptr) {
 	if (MEM_UNLIKELY(!ptr)) return;
+	
+	MANAGED_LOCK();
 
 	/* Sanity check: is this even in the managed heap? */
 	/* (Island allocations are NOT freed via Mem_Free) */
 	if ((uint8_t *)ptr < (uint8_t *)fast_head || (uint8_t *)ptr >= (uint8_t *)fast_head + mem_pool_total) {
+		MANAGED_UNLOCK();
 		return;
 	}
 
 	/* Sanity: Must be cache-line aligned */
-	if (MEM_UNLIKELY(((uintptr_t)ptr % SH4_CACHE_LINE) != 0)) return;
+	if (MEM_UNLIKELY(((uintptr_t)ptr % SH4_CACHE_LINE) != 0)) {
+		MANAGED_UNLOCK();
+		return;
+	}
 
 	/* Removed Mem_Check for performance in hot path */
 
@@ -164,6 +174,7 @@ void MEM_ATTR_HOT Mem_Free(void *ptr) {
 
 	if (MEM_UNLIKELY(block->magic != MEM_BLOCK_MAGIC)) {
 		RAMCAST_LOG("Mem_Free: Corrupt magic at %p!\n", ptr);
+		MANAGED_UNLOCK();
 		return;
 	}
 
@@ -174,7 +185,10 @@ void MEM_ATTR_HOT Mem_Free(void *ptr) {
 	}
 #endif
 
-	if (MEM_UNLIKELY(block->free)) return;
+	if (MEM_UNLIKELY(block->free)) {
+		MANAGED_UNLOCK();
+		return;
+	}
 
 	block->free = 1;
 	block->tag = RC_TAG_NONE;
@@ -190,15 +204,19 @@ void MEM_ATTR_HOT Mem_Free(void *ptr) {
 		block->prev->next = block->next;
 		if (block->next) block->next->prev = block->prev;
 	}
+	
+	MANAGED_UNLOCK();
 }
 
 void Mem_FreeTag(int tag) {
 	if (tag == RC_TAG_NONE) return;
+	MANAGED_LOCK();
 
 	/* 1. Check Specialized Islands FIRST */
 	mem_island_t island = find_island_by_tag(tag);
 	if (island) {
 		Mem_ClearIsland(island);
+		MANAGED_UNLOCK();
 		return;
 	}
 
@@ -222,6 +240,8 @@ void Mem_FreeTag(int tag) {
 	if (freed_count > 0) {
 		RAMCAST_LOG("Mem_FreeTag(%d): Freed %d blocks from Managed Heap\n", tag, freed_count);
 	}
+	
+	MANAGED_UNLOCK();
 }
 
 size_t Mem_GetUsedByTag(int tag) {

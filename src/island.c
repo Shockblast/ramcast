@@ -4,6 +4,7 @@
 #include "ramcast_internal.h"
 
 MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(const char *name, size_t size, int tag, mem_type_t type) {
+	RAMCAST_LOCK();
 	if (MEM_UNLIKELY(!mem_pool)) Mem_Init(0);
 
 	/* Align size to 32 bytes */
@@ -16,6 +17,7 @@ MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(const char *name, size_t s
 	/* Safety Check */
 	if (MEM_UNLIKELY(mem_current_floor + total_needed > mem_pool + mem_pool_total)) {
 		RAMCAST_LOG("[RAMCAST ERROR] OOM creating Sequential Island (Tag %d, Size %zu)\n", tag, size);
+		RAMCAST_UNLOCK();
 		return NULL;
 	}
 
@@ -49,6 +51,7 @@ MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(const char *name, size_t s
 	}
 	island_tail = island;
 
+	RAMCAST_UNLOCK();
 	return island;
 }
 
@@ -57,7 +60,11 @@ mem_island_t Mem_CreateIsland(const char *name, size_t size, int tag, mem_type_t
 }
 
 MEM_ATTR_HOT void *Mem_IslandAlloc(mem_island_t island, size_t size) {
-	if (MEM_UNLIKELY(!island || island->magic != MEM_ISLAND_MAGIC)) return NULL;
+	RAMCAST_LOCK();
+	if (MEM_UNLIKELY(!island || island->magic != MEM_ISLAND_MAGIC)) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 
 	/* Prefetch the island structure itself */
 	MEM_PREFETCH_ISLAND(island);
@@ -75,6 +82,7 @@ MEM_ATTR_HOT void *Mem_IslandAlloc(mem_island_t island, size_t size) {
 
 		RAMCAST_LOG("[RAMCAST ERROR] Island '%s' (Tag %d) is FULL! (%zu/%zu bytes used)\n", 
 				   island->name, island->tag, island->used, island->size);
+		RAMCAST_UNLOCK();
 		return NULL;
 	}
 
@@ -84,6 +92,7 @@ MEM_ATTR_HOT void *Mem_IslandAlloc(mem_island_t island, size_t size) {
 	void *ptr = island->base + island->used;
 	island->used += size;
 
+	RAMCAST_UNLOCK();
 	return ptr;
 }
 
@@ -127,14 +136,19 @@ void Mem_DestroyIsland(mem_island_t island) {
 }
 
 MEM_ATTR_HOT mem_island_t find_island_by_tag(int tag) {
+	RAMCAST_LOCK();
 	struct mem_island_s *curr = island_head;
 	while (curr) {
 		/* Prefetch next island in chain */
 		if (curr->next) ram_pref(curr->next);
 		
-		if (curr->tag == tag && curr->magic == MEM_ISLAND_MAGIC) return curr;
+		if (curr->tag == tag && curr->magic == MEM_ISLAND_MAGIC) {
+			RAMCAST_UNLOCK();
+			return curr;
+		}
 		curr = curr->next;
 	}
+	RAMCAST_UNLOCK();
 	return NULL;
 }
 
