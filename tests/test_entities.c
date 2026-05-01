@@ -80,7 +80,7 @@ void test_entity_container() {
 }
 
 int main() {
-	Mem_Init();
+	Mem_Init(0);
 	printf("========== ramcast Entity Container Tests ==========\n");
 	test_entity_container();
 	printf("==================================================\n");

@@ -89,7 +89,7 @@ void run_entity_benchmark() {
 }
 
 int main() {
-	Mem_Init();
+	Mem_Init(0);
 	/* Need enough memory for 2048 entities of 32 bytes each + overhead */
 	Mem_InitManagedHeap(1 * 1024 * 1024);
 

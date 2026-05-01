@@ -42,7 +42,7 @@ void test_asset_loading() {
 }
 
 int main() {
-    Mem_Init();
+    Mem_Init(0);
     Mem_InitManagedHeap(2 * 1024 * 1024);
     Asset_Init();
 

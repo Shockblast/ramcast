@@ -6,8 +6,9 @@
 
 ## 🏗️ Core Memory Management
 
-### `void Mem_Init(void)`
+### `void Mem_Init(size_t initial_size)`
 Initializes the memory system. This function must be called **once** at the start of your program.
+- **initial_size**: Hint for memory scavenger. Pass `0` for auto-sizing.
 - Automatically claims all available RAM between the program end and the stack.
 - Sets up the "System" island.
 - Initializes hardware registers (QACR) for Store Queue usage.

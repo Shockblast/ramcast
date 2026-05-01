@@ -114,7 +114,7 @@ void run_benchmark() {
 }
 
 int main() {
-	Mem_Init();
+	Mem_Init(0);
 	
 	printf("\n" C_BOLD "========== ramcast Performance Benchmark ==========" C_RESET "\n");
 	

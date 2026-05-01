@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
 
 	// 2. Init ramcast AFTER external reservation
 	printf("===> Initializing ramcast...\n");
-	Mem_Init();
+	Mem_Init(0);
 	Mem_InitManagedHeap(MEM_MB(8));
 	Mem_Stats();
 
