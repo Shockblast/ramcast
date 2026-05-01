@@ -207,14 +207,16 @@ void Mem_FreeTag(int tag) {
 	mem_block_t *curr = fast_head;
 
 	while (curr) {
-		mem_block_t *next = curr->next;
-
 		if (!curr->free && curr->tag == tag) {
 			Mem_Free(curr + 1);
 			freed_count++;
+			/* Restart iteration because Mem_Free can coalesce blocks, 
+			   invalidating current and next pointers. */
+			curr = fast_head;
+			continue;
 		}
 
-		curr = next;
+		curr = curr->next;
 	}
 
 	if (freed_count > 0) {
