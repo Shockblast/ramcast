@@ -33,6 +33,7 @@ MEM_ATTR_COLD void Mem_Stats(void) {
 		return;
 	}
 
+	RAMCAST_LOCK();
 	RAMCAST_LOG("Total Available: %s\n", mem_format_size(mem_pool_total));
 	RAMCAST_LOG("Current Floor  : 0x%p\n", (void*)mem_current_floor);
 	RAMCAST_LOG("Stack Margin   : %s\n", mem_format_size(ramcast_stack_margin));
@@ -49,6 +50,7 @@ MEM_ATTR_COLD void Mem_Stats(void) {
 		/* Safety magic check */
 		if (curr->magic != MEM_ISLAND_MAGIC) {
 			RAMCAST_LOG("  [CORRUPT ISLAND ENTRY at %p]\n", (void*)curr);
+			RAMCAST_UNLOCK();
 			break;
 		}
 
@@ -106,6 +108,7 @@ MEM_ATTR_COLD void Mem_Stats(void) {
 #else
 	RAMCAST_LOG("PC Emulation Mode\n");
 #endif
+	RAMCAST_UNLOCK();
 	RAMCAST_LOG("---------------------------------\n\n");
 }
 
@@ -123,6 +126,7 @@ MEM_ATTR_HOT size_t Mem_GetTotalRAM(void) {
 
 MEM_ATTR_HOT size_t Mem_GetTotalUsed(void) {
 	size_t total = 0;
+	RAMCAST_LOCK();
 	struct mem_island_s *curr = island_head;
 	while (curr) {
 		size_t used = curr->used;
@@ -140,6 +144,7 @@ MEM_ATTR_HOT size_t Mem_GetTotalUsed(void) {
 		total += used;
 		curr = curr->next;
 	}
+	RAMCAST_UNLOCK();
 	return total;
 }
 
@@ -173,6 +178,7 @@ MEM_ATTR_HOT size_t Mem_GetIslandFree(int tag) {
 
 MEM_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
 	RAMCAST_LOG("--- Memory Dump (Tag %d, Min Size %zu) ---\n", tag, min_size);
+	RAMCAST_LOCK();
 	mem_block_t *block = fast_head;
 	while(block) {
 		if (!block->free && block->tag == tag && block->size >= min_size) {
@@ -183,6 +189,7 @@ MEM_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
 		}
 		block = block->next;
 	}
+	RAMCAST_UNLOCK();
 }
 
 MEM_ATTR_COLD void Mem_DumpMap(void) {
@@ -259,6 +266,7 @@ MEM_ATTR_COLD void Mem_DumpMap(void) {
 MEM_ATTR_COLD void Mem_Check(const char *label) {
 	if (in_mem_check) return;
 	in_mem_check = 1;
+	RAMCAST_LOCK();
 	mem_block_t *curr = fast_head;
 	mem_block_t *prev = NULL;
 	while (curr) {
@@ -269,6 +277,7 @@ MEM_ATTR_COLD void Mem_Check(const char *label) {
 			RAMCAST_LOG("  Sentinel: 0x%08X (Expected 0x%08X)\n", (unsigned int)curr->sentinel, (unsigned int)MEM_BLOCK_SENTINEL);
 			RAMCAST_LOG("  Tag     : %d\n", curr->tag);
 			RAMCAST_LOG("  Size    : %zu\n", curr->size);
+			RAMCAST_UNLOCK();
 			RAMCAST_ERROR(1, "Heap check failed.\n");
 		}
 		if (MEM_UNLIKELY(curr->prev != prev)) {
@@ -276,11 +285,20 @@ MEM_ATTR_COLD void Mem_Check(const char *label) {
 			 RAMCAST_LOG("  At Address: %p\n", (void*)curr);
 			 RAMCAST_LOG("  Curr->prev: %p\n", (void*)curr->prev);
 			 RAMCAST_LOG("  Actual prev: %p\n", (void*)prev);
+			 RAMCAST_UNLOCK();
 			 RAMCAST_ERROR(1, "Heap check failed.\n");
 		}
 		prev = curr;
 		curr = curr->next;
 	}
-	Mem_VerifyCanaries(label);
+
+#if MEM_CANARY_ENABLED
+	if (Mem_VerifyCanaries(label) > 0) {
+		RAMCAST_UNLOCK();
+		RAMCAST_ERROR(1, "Canary corruption detected.\n");
+	}
+#endif
+
+	RAMCAST_UNLOCK();
 	in_mem_check = 0;
 }

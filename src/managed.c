@@ -148,22 +148,16 @@ MEM_ATTR_MALLOC char *Mem_StrDup(const char *str) {
 	return Mem_StrDupTagged(str, RC_TAG_NONE);
 }
 
-void MEM_ATTR_HOT Mem_Free(void *ptr) {
-	if (MEM_UNLIKELY(!ptr)) return;
-	
-	MANAGED_LOCK();
-
+bool mem_free_locked(void *ptr) {
 	/* Sanity check: is this even in the managed heap? */
 	/* (Island allocations are NOT freed via Mem_Free) */
 	if ((uint8_t *)ptr < (uint8_t *)fast_head || (uint8_t *)ptr >= (uint8_t *)fast_head + mem_pool_total) {
-		MANAGED_UNLOCK();
-		return;
+		return false;
 	}
 
 	/* Sanity: Must be cache-line aligned */
 	if (MEM_UNLIKELY(((uintptr_t)ptr % SH4_CACHE_LINE) != 0)) {
-		MANAGED_UNLOCK();
-		return;
+		return false;
 	}
 
 	/* Removed Mem_Check for performance in hot path */
@@ -174,8 +168,7 @@ void MEM_ATTR_HOT Mem_Free(void *ptr) {
 
 	if (MEM_UNLIKELY(block->magic != MEM_BLOCK_MAGIC)) {
 		RAMCAST_LOG("Mem_Free: Corrupt magic at %p!\n", ptr);
-		MANAGED_UNLOCK();
-		return;
+		return false;
 	}
 
 #if MEM_CANARY_ENABLED
@@ -186,8 +179,7 @@ void MEM_ATTR_HOT Mem_Free(void *ptr) {
 #endif
 
 	if (MEM_UNLIKELY(block->free)) {
-		MANAGED_UNLOCK();
-		return;
+		return false;
 	}
 
 	block->free = 1;
@@ -204,12 +196,24 @@ void MEM_ATTR_HOT Mem_Free(void *ptr) {
 		block->prev->next = block->next;
 		if (block->next) block->next->prev = block->prev;
 	}
-	
+	return true;
+}
+
+void MEM_ATTR_HOT Mem_Free(void *ptr) {
+	if (MEM_UNLIKELY(!ptr)) return;
+	MANAGED_LOCK();
+	mem_free_locked(ptr);
 	MANAGED_UNLOCK();
 }
 
 void Mem_FreeTag(int tag) {
 	if (tag == RC_TAG_NONE) return;
+	
+	/* Audit heap integrity before massive free operation on PC */
+	#ifdef PLATFORM_PC
+	Mem_Check("Mem_FreeTag Entry");
+	#endif
+
 	MANAGED_LOCK();
 
 	/* 1. Check Specialized Islands FIRST */
@@ -225,13 +229,22 @@ void Mem_FreeTag(int tag) {
 	mem_block_t *curr = fast_head;
 
 	while (curr) {
+		/* Safety check for pointer validity within the pool boundaries */
+		if (MEM_UNLIKELY((uint8_t *)curr < (uint8_t *)mem_pool || (uint8_t *)curr >= (uint8_t *)mem_pool + mem_pool_total)) {
+			RAMCAST_LOG("[RAMCAST FATAL] Heap link corrupted! curr=%p is outside pool [%p - %p]\n", 
+					   (void*)curr, (void*)mem_pool, (void*)(mem_pool + mem_pool_total));
+			MANAGED_UNLOCK();
+			return;
+		}
+		
 		if (!curr->free && curr->tag == tag) {
-			Mem_Free(curr + 1);
-			freed_count++;
-			/* Restart iteration because Mem_Free can coalesce blocks, 
-			   invalidating current and next pointers. */
-			curr = fast_head;
-			continue;
+			if (mem_free_locked(curr + 1)) {
+				freed_count++;
+				/* Restart iteration because Mem_Free can coalesce blocks, 
+				   invalidating current and next pointers. */
+				curr = fast_head;
+				continue;
+			}
 		}
 
 		curr = curr->next;
@@ -261,6 +274,7 @@ size_t Mem_GetUsedByTag(int tag) {
 }
 
 /* Canary Verification */
+#if MEM_CANARY_ENABLED
 MEM_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
 	int dead_count = 0;
 	mem_block_t *block = fast_head;
@@ -269,7 +283,8 @@ MEM_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
 			uint8_t *data = (uint8_t *)(block + 1);
 			uint32_t canary = *(uint32_t *)(data + block->size - MEM_CANARY_SIZE);
 			if (canary != MEM_CANARY_VALUE) {
-				RAMCAST_LOG("[%s] CANARY DEAD at %p (Tag: %d)\n", label, data, block->tag);
+				RAMCAST_LOG("[%s] CANARY DEAD at %p (Tag: %d). Found 0x%08X, Expected 0x%08X\n", 
+					label, data, block->tag, (unsigned int)canary, (unsigned int)MEM_CANARY_VALUE);
 				dead_count++;
 			}
 		}
@@ -277,6 +292,7 @@ MEM_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
 	}
 	return dead_count;
 }
+#endif
 
 MEM_ATTR_COLD int Mem_AnalyzeFragmentation(size_t *out_largest, size_t *out_total) {
 	if (!fast_head) return 0;

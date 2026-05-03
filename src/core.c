@@ -61,8 +61,14 @@ MEM_ATTR_COLD void Mem_Init(size_t initial_size) {
 	SH4_QACR1 = SH4_QACR_AREA_RAM;
 #endif
 
-	RAMCAST_LOG("ramcast: Memory scavenger claimed %zu KB at 0x%08x\n",
-			audit_size / 1024, (unsigned int)audit_start);
+	RAMCAST_LOG("[RAMCAST] Initializing heap (%u MB)... Canary: %s\n", 
+		(unsigned int)(mem_pool_total / 1024 / 1024),
+#if MEM_CANARY_ENABLED
+		"ENABLED"
+#else
+		"DISABLED"
+#endif
+	);
 
 #ifdef PLATFORM_PC
 	pthread_mutexattr_t attr;
@@ -159,6 +165,7 @@ void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 
 void MEM_ATTR_HOT Mem_EraseTag(int tag) {
 	if (tag == RC_TAG_NONE) return;
+	RAMCAST_LOCK();
 
 	/* 1. Wipe and Free in Managed Heap */
 	mem_block_t *curr = fast_head;
@@ -179,7 +186,7 @@ void MEM_ATTR_HOT Mem_EraseTag(int tag) {
 			ram_cache_inval(data_ptr, wipe_size);
 			
 			/* Now free it */
-			Mem_Free(data_ptr);
+			mem_free_locked(data_ptr);
 			
 			curr = fast_head; 
 			continue;
@@ -195,6 +202,7 @@ void MEM_ATTR_HOT Mem_EraseTag(int tag) {
 		}
 		isl = isl->next;
 	}
+	RAMCAST_UNLOCK();
 }
 
 void MEM_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {

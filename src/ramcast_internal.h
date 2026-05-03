@@ -15,10 +15,13 @@
 #ifndef PLATFORM_PC
 #include <arch/arch.h>
 #include <dc/sq.h>
+#define RAMCAST_LOCK()
+#define RAMCAST_UNLOCK()
 #define MANAGED_LOCK()
 #define MANAGED_UNLOCK()
 #else
 #include <pthread.h>
+#include <stdbool.h>
 extern pthread_mutex_t managed_mutex;
 #define RAMCAST_LOCK() pthread_mutex_lock(&managed_mutex)
 #define RAMCAST_UNLOCK() pthread_mutex_unlock(&managed_mutex)
@@ -174,9 +177,16 @@ static inline void MEM_ATTR_HOT mem_copy_fast(void *dest, const void *src, size_
 /* ============================================= */
 
 void Mem_Check(const char *label);
+
+#if MEM_CANARY_ENABLED
 int Mem_VerifyCanaries(const char *label);
+#endif
+
 const char *mem_format_size(size_t bytes);
 float mem_percentage(size_t part, size_t total);
+
+/* Internal Allocators (No locking) */
+bool mem_free_locked(void *ptr);
 
 /* Island Internal Lookup */
 struct mem_island_s *find_island_by_tag(int tag);

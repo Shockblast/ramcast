@@ -109,10 +109,12 @@ function task_example {
 }
 
 function task_all {
-	print_header "Building everything..."
+	print_header "Building EVERYTHING (DC, PC & Installing)..."
 	run_in_container make clean
 	run_in_container make all $@
-	print_header "Build complete! Check the elf/ folder for executables."
+	task_pc $@
+	task_install $@
+	print_header "Full Build & Installation complete!"
 }
 
 function task_pc {
@@ -124,7 +126,8 @@ function task_pc {
 }
 
 function task_install {
-	print_header "Installing ramcast as KOS addon..."
+	print_header "Performing CLEAN installation of ramcast..."
+	run_in_container make uninstall $@
 	run_in_container make install $@
 	print_header "Installation complete!"
 }
