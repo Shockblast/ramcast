@@ -104,24 +104,27 @@ MEM_ATTR_COLD void Mem_InitManagedHeap(size_t size) {
 }
 
 /* Optimized Memory Operations Wrappers */
-void MEM_ATTR_HOT Mem_Set(void *dest, int val, size_t size) {
-	if (MEM_UNLIKELY(!dest)) return;
+void *MEM_ATTR_HOT Mem_Set(void *dest, int val, size_t size) {
+	if (MEM_UNLIKELY(!dest)) return NULL;
 	mem_set_fast(dest, val, size);
+	return dest;
 }
 
-void MEM_ATTR_HOT Mem_Copy(void *dest, const void *src, size_t size) {
-	if (MEM_UNLIKELY(!dest || !src)) return;
+void *MEM_ATTR_HOT Mem_Copy(void *dest, const void *src, size_t size) {
+	if (MEM_UNLIKELY(!dest || !src)) return dest;
 	mem_copy_fast(dest, src, size);
+	return dest;
 }
 
-void MEM_ATTR_HOT Mem_Move(void *dest, const void *src, size_t size) {
-	if (MEM_UNLIKELY(!dest || !src)) return;
+void *MEM_ATTR_HOT Mem_Move(void *dest, const void *src, size_t size) {
+	if (MEM_UNLIKELY(!dest || !src)) return dest;
 #ifdef WITH_LIBFASTMEM
 	extern void memmove_fast(void *dest, const void *src, size_t size);
 	memmove_fast(dest, src, size);
 #else
 	memmove(dest, src, size);
 #endif
+	return dest;
 }
 
 void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {

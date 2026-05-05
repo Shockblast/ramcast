@@ -32,9 +32,9 @@ MEM_ATTR_MALLOC char *Mem_StrDup(const char *str);
 MEM_ATTR_MALLOC char *Mem_StrDupTagged(const char *str, int tag);
 
 /* Optimized Memory Operations (LibFastMem Wrappers) */
-void Mem_Set(void *dest, int val, size_t count);
-void Mem_Copy(void *dest, const void *src, size_t count);
-void Mem_Move(void *dest, const void *src, size_t count);
+void *Mem_Set(void *dest, int val, size_t count);
+void *Mem_Copy(void *dest, const void *src, size_t count);
+void *Mem_Move(void *dest, const void *src, size_t count);
 
 /* Inline wrapper for zeroing memory */
 static inline void Mem_Zero(void *dest, size_t size) {
