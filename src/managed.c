@@ -45,7 +45,8 @@ static MEM_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	}
 
 	if (MEM_UNLIKELY(!best)) {
-		RAMCAST_LOG("Mem_Alloc: Out of Managed memory! Req: %u, Tag: %d\n", (unsigned int)size, tag);
+		RAMCAST_LOG("Mem_Alloc: Out of Managed memory! Req: %u, Tag: %d (Pool used: %zu/%zu)\n", 
+		            (unsigned int)size, tag, Mem_GetTotalUsed(), mem_pool_total);
 		MANAGED_UNLOCK();
 		return NULL;
 	}
@@ -91,7 +92,10 @@ MEM_ATTR_MALLOC void *Mem_AllocTagged(size_t size, int tag) {
 
 		if (island) {
 			void *ptr = Mem_IslandAlloc(island, size);
-			if (ptr) return ptr;
+			if (ptr) {
+				RAMCAST_LOG("Mem_Alloc: Tag %d allocated %zu bytes from ISLAND %p -> %p\n", tag, size, island, ptr);
+				return ptr;
+			}
 			
 			/* Fallback to managed heap if island is full (if desired) */
 			RAMCAST_LOG("[RAMCAST WARN] Island %d full, falling back to Managed Heap.\n", tag);
@@ -152,11 +156,14 @@ bool mem_free_locked(void *ptr) {
 	/* Sanity check: is this even in the managed heap? */
 	/* (Island allocations are NOT freed via Mem_Free) */
 	if ((uint8_t *)ptr < (uint8_t *)fast_head || (uint8_t *)ptr >= (uint8_t *)fast_head + mem_pool_total) {
+		RAMCAST_LOG("Mem_Free: Pointer %p is OUTSIDE managed heap [%p - %p]\n", 
+		            ptr, fast_head, (uint8_t *)fast_head + mem_pool_total);
 		return false;
 	}
 
 	/* Sanity: Must be cache-line aligned */
 	if (MEM_UNLIKELY(((uintptr_t)ptr % SH4_CACHE_LINE) != 0)) {
+		RAMCAST_LOG("Mem_Free: Pointer %p is NOT 32-byte aligned!\n", ptr);
 		return false;
 	}
 

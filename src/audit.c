@@ -23,11 +23,12 @@ MEM_ATTR_COLD void ram_audit(uintptr_t *start, size_t *size, size_t stack_margin
 	}
 	*size = requested_size;
 
-	*start = (uintptr_t)malloc(*size);
-	if (!*start) {
-		perror("ram_audit: malloc failed");
+	void *aligned_ptr = NULL;
+	if (posix_memalign(&aligned_ptr, 32, *size) != 0) {
+		perror("ram_audit: posix_memalign failed");
 		exit(1);
 	}
+	*start = (uintptr_t)aligned_ptr;
 	printf("\n--- ramcast PC Simulation Audit ---\n");
 	printf("  Pool Start    : 0x%p\n", (void*)*start);
 	printf("  User Available: %s\n", mem_format_size(*size));
