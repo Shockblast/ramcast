@@ -31,8 +31,11 @@ MEM_ATTR_MALLOC char *Mem_StrDup(const char *str);
 /* String Duplication with Tag */
 MEM_ATTR_MALLOC char *Mem_StrDupTagged(const char *str, int tag);
 
-/* Optimized Memory Operations (LibFastMem Wrappers) */
+/* Optimized Memory Operations */
 void *Mem_Set(void *dest, int val, size_t count);
+void *Mem_Set8(void *dest, uint8_t val, size_t count);
+void *Mem_Set16(void *dest, uint16_t val, size_t count);
+void *Mem_Set32(void *dest, uint32_t val, size_t count);
 void *Mem_Copy(void *dest, const void *src, size_t count);
 void *Mem_Move(void *dest, const void *src, size_t count);
 

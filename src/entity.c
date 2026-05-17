@@ -31,7 +31,7 @@ e_container_t E_ContainerInit(const e_config_t *config) {
 	if (!config || config->max_entities == 0 || config->entity_size == 0) return NULL;
 
 	/* Calculate total memory needed */
-	size_t data_size = config->max_entities * ALIGN_32(config->entity_size);
+	size_t data_size = config->max_entities * MEM_ALIGN_32(config->entity_size);
 	size_t lookup_size = config->max_entities * sizeof(uint32_t) * ENTITY_LOOKUP_TABLE_COUNT;
 	size_t gen_size = config->max_entities * sizeof(uint16_t);
 	size_t total_mem = data_size + lookup_size + gen_size + sizeof(e_container_struct_t) + ENTITY_ISLAND_PADDING;
@@ -47,7 +47,7 @@ e_container_t E_ContainerInit(const e_config_t *config) {
 	memset(c, 0, sizeof(e_container_struct_t));
 	c->island = island;
 	c->capacity = config->max_entities;
-	c->entity_size = ALIGN_32(config->entity_size);
+	c->entity_size = MEM_ALIGN_32(config->entity_size);
 	
 	/* Segment the island memory */
 	c->entity_data = (uint8_t *)Mem_IslandAlloc(island, data_size);

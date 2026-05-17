@@ -89,6 +89,12 @@ static MEM_ATTR_INLINE void ram_cache_inval(void *start, size_t size) { (void)st
 #define MEM_PHYS_TO_P2(addr)   ((void *)((uintptr_t)(addr) | MEM_P2_MASK))
 
 /* Alignment helpers */
+#define SH4_CACHE_LINE 32
+
+#ifndef MEM_ALIGN_32
+#define MEM_ALIGN_32(x) (((x) + (SH4_CACHE_LINE - 1)) & ~(SH4_CACHE_LINE - 1))
+#endif
+
 #define MEM_IS_ALIGNED(ptr, align) \
 	(((uintptr_t)(ptr) & ((align) - 1)) == 0)
 

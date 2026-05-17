@@ -23,7 +23,7 @@ static MEM_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 		return NULL;
 	}
 
-	size = ALIGN_32(size);
+	size = MEM_ALIGN_32(size);
 	
 	/* Managed Allocator (First Fit) */
 	mem_block_t *curr = fast_head;

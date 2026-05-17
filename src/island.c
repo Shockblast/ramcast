@@ -8,10 +8,10 @@ MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(const char *name, size_t s
 	if (MEM_UNLIKELY(!mem_pool)) Mem_Init(0);
 
 	/* Align size to 32 bytes */
-	size = ALIGN_32(size);
+	size = MEM_ALIGN_32(size);
 
 	/* Calculate total overhead: [Header] [Padding] [GuardStart] [Data] [GuardEnd] */
-	size_t header_size = ALIGN_32(sizeof(struct mem_island_s));
+	size_t header_size = MEM_ALIGN_32(sizeof(struct mem_island_s));
 	size_t total_needed = header_size + (ISLAND_GUARD_SIZE * 2) + size;
 
 	/* Safety Check */
@@ -70,7 +70,7 @@ MEM_ATTR_HOT void *Mem_IslandAlloc(mem_island_t island, size_t size) {
 	MEM_PREFETCH_ISLAND(island);
 
 	/* Apply 32-byte alignment for SH-4 cache lines */
-	size = ALIGN_32(size);
+	size = MEM_ALIGN_32(size);
 
 	/* Size check */
 	if (MEM_UNLIKELY(island->used + size > island->size)) {

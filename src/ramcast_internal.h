@@ -40,12 +40,6 @@ extern pthread_mutex_t managed_mutex;
 #define MEM_CANARY_VALUE   0xDEADCAFE
 #define MEM_CANARY_SIZE    4
 
-#define SH4_CACHE_LINE 32
-
-#ifndef ALIGN_32
-#define ALIGN_32(x) (((x) + (SH4_CACHE_LINE - 1)) & ~(SH4_CACHE_LINE - 1))
-#endif
-
 /* Managed Heap Block */
 typedef struct mem_block_s {
 	size_t size;

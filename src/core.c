@@ -166,6 +166,84 @@ void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 #endif
 }
 
+void * MEM_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
+	/* Hardware acceleration if 32-byte aligned */
+#ifdef RAMCAST_USE_SQ
+	size_t size = count * 4;
+	if (count >= 8 && ((uintptr_t)dest & 31) == 0) {
+		uint32_t old_qacr0 = SH4_QACR0;
+		uint32_t old_qacr1 = SH4_QACR1;
+
+		SH4_QACR0 = SH4_QACR_AREA_RAM;
+		SH4_QACR1 = SH4_QACR_AREA_RAM;
+
+		volatile uint32_t *d = (volatile uint32_t *)SH4_SQ0;
+		size_t sq_count = size >> 5;
+
+		/* Setup SQ with the 32-bit value */
+		d[0] = d[1] = d[2] = d[3] = val;
+		d[4] = d[5] = d[6] = d[7] = val;
+
+		uint8_t *ptr = (uint8_t *)dest;
+		while (sq_count--) {
+			ram_sq_flush(ptr);
+			ptr += 32;
+		}
+		
+		/* Memory barrier */
+		SH4_SYNCO();
+
+		SH4_QACR0 = old_qacr0;
+		SH4_QACR1 = old_qacr1;
+
+		/* Handle remainder */
+		dest = ptr;
+		count = (size & 31) >> 2;
+	}
+#endif
+
+	/* Standard fallback loop */
+	uint32_t *p = (uint32_t *)dest;
+	while (count--) {
+		*p++ = val;
+	}
+	return dest;
+}
+
+void *MEM_ATTR_HOT Mem_Set16(void *dest, uint16_t val, size_t count) {
+	uintptr_t addr = (uintptr_t)dest;
+	
+	/* Optimization: If aligned and enough count, pack to 32-bit and use Mem_Set32 */
+	if (count >= 4 && (addr & 1) == 0) {
+		uint32_t val32 = ((uint32_t)val << 16) | val;
+		
+		/* Handle initial 16-bit unalignment to reach 32-bit alignment */
+		if (addr & 2) {
+			*(uint16_t *)dest = val;
+			dest = (void *)(addr + 2);
+			count--;
+		}
+		
+		size_t count32 = count >> 1;
+		if (count32 > 0) {
+			Mem_Set32(dest, val32, count32);
+			dest = (void *)((uintptr_t)dest + (count32 * 4));
+			count &= 1;
+		}
+	}
+
+	/* Remainder loop */
+	uint16_t *p = (uint16_t *)dest;
+	while (count--) {
+		*p++ = val;
+	}
+	return dest;
+}
+
+void *MEM_ATTR_HOT Mem_Set8(void *dest, uint8_t val, size_t count) {
+	return Mem_Set(dest, (int)val, count);
+}
+
 void MEM_ATTR_HOT Mem_EraseTag(int tag) {
 	if (tag == RC_TAG_NONE) return;
 	RAMCAST_LOCK();
