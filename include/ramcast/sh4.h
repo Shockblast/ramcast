@@ -35,17 +35,22 @@
 /* Store Queue Address Mask: Bits [25:5] are used to map to the SQ area */
 #define SH4_SQ_ADDR_MASK    0x03ffffe0
 
-#ifndef PLATFORM_PC
+/**
+ * Prefetch data into cache.
+ * Uses GCC __builtin_prefetch which avoids the SH-4 literal pool
+ * misplacement bug that can occur with raw `pref` inline asm in loops.
+ * On non-SH4 targets this is a no-op.
+ */
 static MEM_ATTR_INLINE void ram_pref(const void *addr) {
-	__asm__ __volatile__("pref @%0" : : "r" (addr));
+	__builtin_prefetch(addr);
 }
-#else
-static MEM_ATTR_INLINE void ram_pref(const void *addr) { (void)addr; }
-#endif
 
 /**
  * Flush a Store Queue to memory.
  * addr must be the destination address in RAM.
+ *
+ * NOTE: For internal loop usage, prefer ram_sq_flush_real() from core_sh4.S
+ * to avoid the GCC SH-4 literal pool misplacement bug.
  */
 #ifndef PLATFORM_PC
 static MEM_ATTR_INLINE void ram_sq_flush(const void *addr) {

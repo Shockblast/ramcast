@@ -42,10 +42,10 @@ BUILD_HW  := $(BUILD_DIR)/hw
 BUILD_EMU := $(BUILD_DIR)/emu
 BUILD_STD := $(BUILD_DIR)/std
 
-# Define objects for all versions
-OBJS_HW  := $(addprefix $(BUILD_HW)/,$(LIB_OBJS))
-OBJS_EMU := $(addprefix $(BUILD_EMU)/,$(LIB_OBJS))
-OBJS_STD := $(addprefix $(BUILD_STD)/,$(LIB_OBJS))
+# Define objects for all versions (C + ASM)
+OBJS_HW  := $(addprefix $(BUILD_HW)/,$(LIB_OBJS)) $(addprefix $(BUILD_HW)/,$(LIB_ASM_OBJS))
+OBJS_EMU := $(addprefix $(BUILD_EMU)/,$(LIB_OBJS)) $(addprefix $(BUILD_EMU)/,$(LIB_ASM_OBJS))
+OBJS_STD := $(addprefix $(BUILD_STD)/,$(LIB_OBJS)) $(addprefix $(BUILD_STD)/,$(LIB_ASM_OBJS))
 
 # Combine KOS flags with our custom flags
 ALL_CFLAGS = -I$(INC_DIR) $(KOS_CFLAGS) $(CUSTOM_CFLAGS)
@@ -137,6 +137,24 @@ $(BUILD_STD)/%.o: %.c
 	$(call print_cmd,CC[STD],$<)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(KOS_CC) -c $(STD_CFLAGS) -MMD -MP -o $@ $<
+
+# ASM compile rules for HW version
+$(BUILD_HW)/%.o: %.S
+	$(call print_cmd,AS[HW],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) -c $(HW_CFLAGS) -x assembler-with-cpp -MMD -MP -o $@ $<
+
+# ASM compile rules for EMU version
+$(BUILD_EMU)/%.o: %.S
+	$(call print_cmd,AS[EMU],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) -c $(EMU_CFLAGS) -x assembler-with-cpp -MMD -MP -o $@ $<
+
+# ASM compile rules for STD version
+$(BUILD_STD)/%.o: %.S
+	$(call print_cmd,AS[STD],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) -c $(STD_CFLAGS) -x assembler-with-cpp -MMD -MP -o $@ $<
 
 # General rules for tests and examples
 $(BUILD_DIR)/%.o: %.c

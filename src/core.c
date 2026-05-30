@@ -127,6 +127,16 @@ void *MEM_ATTR_HOT Mem_Move(void *dest, const void *src, size_t size) {
 	return dest;
 }
 
+/*
+ * Pure-assembly SQ flush — immune to GCC SH-4 literal pool misplacement bug.
+ * Defined in src/core_sh4.S.
+ */
+#ifndef PLATFORM_PC
+extern void ram_sq_flush_real(const void *addr);
+#else
+#define ram_sq_flush_real(addr) ((void)(addr))
+#endif
+
 void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 	/* Requirements check */
 	if (MEM_UNLIKELY(!dest || (size & 31) || ((uintptr_t)dest & 31))) {
@@ -154,7 +164,7 @@ void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 
 	uint8_t *ptr = (uint8_t *)dest;
 	while (count--) {
-		ram_sq_flush(ptr);
+		ram_sq_flush_real(ptr);
 		ptr += 32;
 	}
 	
@@ -186,7 +196,7 @@ void * MEM_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 
 		uint8_t *ptr = (uint8_t *)dest;
 		while (sq_count--) {
-			ram_sq_flush(ptr);
+			ram_sq_flush_real(ptr);
 			ptr += 32;
 		}
 		
@@ -319,7 +329,7 @@ void MEM_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {
 		d[0] = r0; d[1] = r1; d[2] = r2; d[3] = r3;
 		d[4] = r4; d[5] = r5; d[6] = r6; d[7] = r7;
 
-		ram_sq_flush(ptr);
+		ram_sq_flush_real(ptr);
 
 		ptr += 32;
 		s += 8;
@@ -364,7 +374,7 @@ void MEM_ATTR_HOT Mem_CopyVRAM(void *dest, const void *src, size_t size) {
 		d[0] = r0; d[1] = r1; d[2] = r2; d[3] = r3;
 		d[4] = r4; d[5] = r5; d[6] = r6; d[7] = r7;
 
-		ram_sq_flush(ptr);
+		ram_sq_flush_real(ptr);
 
 		ptr += 32;
 		s += 8;
@@ -378,7 +388,7 @@ void MEM_ATTR_HOT Mem_CopyVRAM(void *dest, const void *src, size_t size) {
 #endif
 }
 
-void MEM_ATTR_HOT Mem_Upload8to16(
+void Mem_Upload8to16(
 	void *vram_dest,
 	const void *src_8bpp,
 	int width, int height,
@@ -413,30 +423,37 @@ void MEM_ATTR_HOT Mem_Upload8to16(
 		const uint32_t *src_row = (const uint32_t *)((const uint8_t *)src_8bpp + (y * width));
 		uint32_t line_dest = dest_addr_base + (y * dest_stride * 2); /* Correct stride! */
 
-		/* Process 16 pixels per inner loop (32 bytes = 1 SQ flush) */
-		for (int i = 0; i < (width / 16); i++) {
-			uint32_t block_offset = line_dest + (i * 32);
-			/* sq_ptr must point to SQ0 (0xe0000000) or SQ1 (0xe0000020) offset */
-			volatile uint32_t *sq_ptr = (volatile uint32_t *)(sq_base + ((block_offset & 0x20) >> 2));
+		/* Process 16 pixels per inner loop (32 bytes = 1 SQ flush)
+		 * Uses ram_sq_flush_real() (pure assembly from core_sh4.S) which is
+		 * immune to the GCC SH-4 literal pool misplacement bug.
+		 * Also uses decrementing while() for defense-in-depth — backward-only
+		 * branches prevent the compiler from placing literals in fall-through.
+		 */
+			int count = width >> 4;
+			uint32_t block_offset = line_dest;
+			while (count--) {
+				volatile uint32_t *sq_ptr = (volatile uint32_t *)(sq_base + ((block_offset & 0x20) >> 2));
 
-			uint32_t s0 = src_row[0];
-			uint32_t s1 = src_row[1];
-			uint32_t s2 = src_row[2];
-			uint32_t s3 = src_row[3];
-			src_row += 4;
-			
-			/* Convert 16 pixels (4 x 32-bit source values) to 8 x 32-bit SQ values */
-			sq_ptr[0] = (lut_rgb565[(uint8_t)(s0 >> 8)] << 16) | lut_rgb565[(uint8_t)s0];
-			sq_ptr[1] = (lut_rgb565[(uint8_t)(s0 >> 24)] << 16) | lut_rgb565[(uint8_t)(s0 >> 16)];
-			sq_ptr[2] = (lut_rgb565[(uint8_t)(s1 >> 8)] << 16) | lut_rgb565[(uint8_t)s1];
-			sq_ptr[3] = (lut_rgb565[(uint8_t)(s1 >> 24)] << 16) | lut_rgb565[(uint8_t)(s1 >> 16)];
-			sq_ptr[4] = (lut_rgb565[(uint8_t)(s2 >> 8)] << 16) | lut_rgb565[(uint8_t)s2];
-			sq_ptr[5] = (lut_rgb565[(uint8_t)(s2 >> 24)] << 16) | lut_rgb565[(uint8_t)(s2 >> 16)];
-			sq_ptr[6] = (lut_rgb565[(uint8_t)(s3 >> 8)] << 16) | lut_rgb565[(uint8_t)s3];
-			sq_ptr[7] = (lut_rgb565[(uint8_t)(s3 >> 24)] << 16) | lut_rgb565[(uint8_t)(s3 >> 16)];
-			
-			ram_sq_flush((void *)block_offset);
-		}
+				uint32_t s0 = src_row[0];
+				uint32_t s1 = src_row[1];
+				uint32_t s2 = src_row[2];
+				uint32_t s3 = src_row[3];
+				src_row += 4;
+
+				/* Convert 16 pixels (4 x 32-bit source values) to 8 x 32-bit SQ values */
+				sq_ptr[0] = (lut_rgb565[(uint8_t)(s0 >> 8)] << 16) | lut_rgb565[(uint8_t)s0];
+				sq_ptr[1] = (lut_rgb565[(uint8_t)(s0 >> 24)] << 16) | lut_rgb565[(uint8_t)(s0 >> 16)];
+				sq_ptr[2] = (lut_rgb565[(uint8_t)(s1 >> 8)] << 16) | lut_rgb565[(uint8_t)s1];
+				sq_ptr[3] = (lut_rgb565[(uint8_t)(s1 >> 24)] << 16) | lut_rgb565[(uint8_t)(s1 >> 16)];
+				sq_ptr[4] = (lut_rgb565[(uint8_t)(s2 >> 8)] << 16) | lut_rgb565[(uint8_t)s2];
+				sq_ptr[5] = (lut_rgb565[(uint8_t)(s2 >> 24)] << 16) | lut_rgb565[(uint8_t)(s2 >> 16)];
+				sq_ptr[6] = (lut_rgb565[(uint8_t)(s3 >> 8)] << 16) | lut_rgb565[(uint8_t)s3];
+				sq_ptr[7] = (lut_rgb565[(uint8_t)(s3 >> 24)] << 16) | lut_rgb565[(uint8_t)(s3 >> 16)];
+
+				ram_sq_flush_real((void *)block_offset);
+				block_offset += 32;
+			}
+
 	}
 	
 	/* Final flush and restoration */

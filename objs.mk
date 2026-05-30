@@ -2,7 +2,7 @@
 # ramcast - Object Definitions                      #
 # ------------------------------------------------------ #
 
-# Library source files
+# Library C source files
 LIB_OBJS := \
 	src/core.o \
 	src/island.o \
@@ -11,6 +11,10 @@ LIB_OBJS := \
 	src/audit.o \
 	src/entity.o \
 	src/asset.o
+
+# Library ASM source files (SH-4 only, excluded from PC build)
+LIB_ASM_OBJS := \
+	src/core_sh4.o
 
 # Test source files
 TEST_SRCS := \
