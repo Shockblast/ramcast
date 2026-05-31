@@ -32,7 +32,10 @@
 !examples/
 !examples/*.c
 
-# 7. Don't ignore this file itself
+# 7. Allow TODO
+!TODO.md
+
+# 8. Don't ignore this file itself
 !.gitignore
 
 # ----------------------------------------------------
