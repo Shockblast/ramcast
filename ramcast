@@ -25,8 +25,9 @@ Commands:
   lib              Build DC library (libramcast.a)
   test             Build DC test binaries
   test-pc          Build and run PC-native tests
+  demo-pc          Build and run PC demo
   pc               Build PC library (libramcast_pc.a)
-  example          Build example demo (elf/demo.elf)
+  example          Build DC example (elf/demo.elf)
   all              Build DC library + tests + example, then PC lib
   install          Build all and install as KOS addon
   run [file.elf]   Run ELF in Flycast emulator
@@ -81,6 +82,12 @@ task_test_pc() {
 	print_header "PC tests complete!"
 }
 
+task_demo_pc() {
+	print_header "Building and running PC demo..."
+	make $(MAKE_OPTS) demo_pc
+	print_header "PC demo complete!"
+}
+
 task_all() {
 	print_header "Building everything..."
 	run_in_container make $(MAKE_OPTS) all
@@ -131,6 +138,7 @@ case "$CMD" in
 	test)    task_test ;;
 	test-pc) task_test_pc ;;
 	example) task_example ;;
+	demo-pc) task_demo_pc ;;
 	pc)      task_pc ;;
 	all)     task_all ;;
 	install) task_install ;;

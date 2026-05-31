@@ -180,6 +180,20 @@ $(BIN_DIR)/%_pc: tests/%.c $(TARGET_PC)
 	$(Q)gcc $(PC_CFLAGS) -o $@ $< $(PC_LDFLAGS)
 
 # ------------------------------------------------------ #
+# PC Demo                                                 #
+# ------------------------------------------------------ #
+DEMO_PC := $(BIN_DIR)/demo_pc
+
+demo_pc: $(TARGET_PC) $(DEMO_PC)
+	@echo "====> Running PC demo..."
+	$(Q)$(DEMO_PC)
+
+$(DEMO_PC): examples/demo.c $(TARGET_PC)
+	$(call print_cmd,CC[PC_DEMO],$<)
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)gcc $(PC_CFLAGS) -o $@ $< $(PC_LDFLAGS)
+
+# ------------------------------------------------------ #
 # Install / Uninstall                                     #
 # ------------------------------------------------------ #
 KOS_ADDONS_DIR ?= $(KOS_BASE)/addons
@@ -227,4 +241,4 @@ cleanall: clean
 -include $(BUILD_DIR)/*.d
 -include $(BUILD_DIR)/**/*.d
 
-.PHONY: all pc test test_pc example install uninstall config clean cleanall
+.PHONY: all pc test test_pc example demo_pc install uninstall config clean cleanall
