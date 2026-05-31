@@ -35,48 +35,60 @@ MEM_ATTR_COLD void ram_audit(uintptr_t *start, size_t *size, size_t stack_margin
 	printf("------------------------------\n");
 #else
 	uintptr_t linker_end = (uintptr_t)end;
-	
-	/* 
-	 * Dynamic Floor Detection:
-	 * Instead of just using the linker 'end', we use sbrk(0) to find where 
-	 * the library heap actually ends currently. This accounts for memory 
-	 * allocated by KOS or other libraries BEFORE Ramcast initializes.
-	 */
-	uintptr_t current_sbrk = (uintptr_t)sbrk(0);
-	uintptr_t floor = current_sbrk;
+	uintptr_t current_break = (uintptr_t)sbrk(0);
 	uintptr_t ceiling = (uintptr_t)_arch_mem_top;
-
-	/* 
-	 * Safety Margin:
-	 * Even with sbrk(0), we add a small buffer for future small native 
-	 * mallocs that might happen deep in KOS (e.g. filesystem drivers).
-	 */
-	floor += KOS_HEAP_SAFETY_MARGIN;
-	
-	/* Align floor to cache lines for performance */
-	floor = (uintptr_t)(((floor) + (SH4_CACHE_LINE - 1)) & ~(SH4_CACHE_LINE - 1));
 	
 	/* Leave room at the top for the system stack */
 	ceiling -= stack_margin;
 
-	if (MEM_UNLIKELY(floor >= ceiling)) {
+	if (MEM_UNLIKELY(current_break >= ceiling)) {
 		*start = 0;
 		*size = 0;
 		return;
 	}
 
-	*start = floor;
-	*size = ceiling - floor;
+	/* Pool size = everything from current sbrk break up to the stack margin */
+	size_t pool_size = ceiling - current_break;
 
-	/* Log the findings */
+	/* Align pool size down to cache line */
+	pool_size &= ~(SH4_CACHE_LINE - 1);
+
+	if (pool_size < MEM_KB(64)) {
+		*start = 0;
+		*size = 0;
+		return;
+	}
+
+	/* 
+	 * Reserve the pool from KOS's heap via sbrk.
+	 * This pushes mm_sbrk's base past the pool, so KOS can never
+	 * grow its heap into ramcast's territory — even with future
+	 * malloc calls from drivers, threads, or the game itself.
+	 */
+	void *pool = sbrk((intptr_t)pool_size);
+	if (MEM_UNLIKELY(pool == (void*)-1)) {
+		*start = 0;
+		*size = 0;
+		return;
+	}
+
+	/* Align pool start up to cache line (sbrk returns 4-byte aligned) */
+	uintptr_t pool_start = (uintptr_t)pool;
+	uintptr_t aligned = (pool_start + SH4_CACHE_LINE - 1) & ~(SH4_CACHE_LINE - 1);
+	pool_size -= (aligned - pool_start);
+	pool_start = aligned;
+
+	*start = pool_start;
+	*size = pool_size;
+
 	printf("\n--- ramcast Hardware Audit ---\n");
-	printf("  Linker 'end'  : 0x%08x\n", (unsigned int)linker_end);
-	printf("  Current sbrk  : 0x%08x\n", (unsigned int)current_sbrk);
-	printf("  Safety Margin : %d KB\n", KOS_HEAP_SAFETY_MARGIN / 1024);
-	printf("  Pool Start    : 0x%08x\n", (unsigned int)floor);
-	printf("  RAM Ceiling   : 0x%08x\n", (unsigned int)ceiling);
-	printf("  KOS + Binary  : %s\n", mem_format_size(floor - RAM_BASE_ADDRESS));
-	printf("  User Available: %s\n", mem_format_size(*size));
+	printf("  Linker 'end'   : 0x%08x\n", (unsigned int)linker_end);
+	printf("  Current sbrk   : 0x%08x\n", (unsigned int)current_break);
+	printf("  Pool (sbrk'd)  : 0x%08x - 0x%08x (%s)\n",
+	       (unsigned int)pool_start,
+	       (unsigned int)(pool_start + pool_size),
+	       mem_format_size(pool_size));
+	printf("  Stack Margin   : %s\n", mem_format_size(stack_margin));
 	printf("------------------------------\n");
 #endif
 }
