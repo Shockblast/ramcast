@@ -43,6 +43,7 @@ function show_help {
 	echo "Build Commands:"
 	echo "  lib              Build library only (libramcast.a)"
 	echo "  test             Build and run tests"
+	echo "  test-pc          Build and run PC-native tests"
 	echo "  example          Build example demo"
 	echo "  all              Build everything (default)"
 	echo "  install          Install as KOS addon"
@@ -99,6 +100,13 @@ function task_test {
 	run_in_container make clean
 	run_in_container make test $@
 	print_header "Tests built! Individual .elf files created in elf/ folder."
+}
+
+function task_test_pc {
+	print_header "Building and running PC tests..."
+	make clean
+	make test_pc $@
+	print_header "PC tests complete!"
 }
 
 function task_example {
@@ -217,6 +225,9 @@ case "$CMD" in
 		;;
 	test)
 		task_test $MAKE_OPTS
+		;;
+	test-pc)
+		task_test_pc $MAKE_OPTS
 		;;
 	example)
 		task_example $MAKE_OPTS

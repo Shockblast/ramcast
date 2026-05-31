@@ -201,6 +201,7 @@ void * MEM_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 		d[0] = d[1] = d[2] = d[3] = val;
 		d[4] = d[5] = d[6] = d[7] = val;
 
+		void *sq_start = dest;
 		uint8_t *ptr = (uint8_t *)dest;
 		while (sq_count--) {
 			ram_sq_flush_real(ptr);
@@ -209,6 +210,9 @@ void * MEM_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 		
 		/* Memory barrier */
 		MEM_BARRIER();
+
+		/* Invalidate SQ-written region — SQ bypasses cache */
+		ram_cache_inval(sq_start, (size_t)(ptr - (uint8_t *)sq_start));
 
 		SH4_QACR0 = old_qacr0;
 		SH4_QACR1 = old_qacr1;

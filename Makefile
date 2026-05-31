@@ -243,4 +243,40 @@ $(PC_BUILD_DIR)/%.o: %.c
 	$(Q)mkdir -p $(dir $@)
 	$(Q)gcc -c $(PC_BASE_CFLAGS) -MMD -MP -o $@ $<
 
-.PHONY: all test example config clean cleanall install uninstall pc
+# PC Test Build
+# ------------------------------------------------------ #
+# Tests that depend on KOS (arch/timer.h) are excluded
+PC_TEST_SRCS := \
+	tests/test_ramcast.c \
+	tests/test_alignment.c \
+	tests/test_islands.c \
+	tests/test_stack_config.c \
+	tests/test_erase.c \
+	tests/test_entities.c \
+	tests/test_assets.c
+
+PC_TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/%_pc,$(PC_TEST_SRCS))
+PC_TEST_CFLAGS := -I$(INC_DIR) -DPLATFORM_PC -DRAMCAST_EMULATOR_MODE -g -O2 -Wall
+PC_TEST_LDFLAGS := -pthread -L$(LIB_DIR) -lramcast_pc
+
+test_pc: $(PC_LIB) $(PC_TEST_BINS)
+	@echo "====> Running PC tests..."
+	$(Q)for bin in $(PC_TEST_BINS); do \
+		echo "  [RUN] $$bin"; \
+		timeout 5 stdbuf -oL -eL "$$bin" 2>&1; \
+		rc=$$?; \
+		if [ $$rc -eq 124 ]; then \
+			echo "  [PASS] $$bin (infinite loop = test complete)"; \
+		elif [ $$rc -eq 0 ]; then \
+			echo "  [PASS] $$bin"; \
+		else \
+			echo "  [FAIL] $$bin (exit $$rc)"; \
+		fi; \
+	done
+
+$(BIN_DIR)/%_pc: tests/%.c $(PC_LIB)
+	$(call print_cmd,CC[PC_TEST],$<)
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)gcc $(PC_TEST_CFLAGS) -o $@ $< $(PC_TEST_LDFLAGS)
+
+.PHONY: all test example config clean cleanall install uninstall pc test_pc

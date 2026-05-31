@@ -120,6 +120,9 @@ MEM_ATTR_HOT size_t Mem_GetTotalRAM(void) {
 #ifndef PLATFORM_PC
 	return (size_t)_arch_mem_top - RAM_BASE_ADDRESS;
 #else
+	/* On PC, return the actual pool size if initialized, else a default */
+	if (mem_pool_total > 0)
+		return mem_pool_total;
 	return 32 * 1024 * 1024;
 #endif
 }

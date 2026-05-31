@@ -4,7 +4,6 @@
 #include "ramcast_internal.h"
 
 #ifdef PLATFORM_PC
-#include <sys/stat.h>
 #else
 #include <kos/fs.h>
 #endif
@@ -69,7 +68,7 @@ static int asset_read_file(const char *path, void **out_data, size_t *out_size) 
 	void *buf = Mem_Alloc(sz);
 	if (!buf) { fs_close(fd); return -1; }
 
-	size_t got = fs_read(fd, buf, 1, sz);
+	size_t got = fs_read(fd, buf, sz);
 	fs_close(fd);
 
 	if (got != sz) { Mem_Free(buf); return -1; }
