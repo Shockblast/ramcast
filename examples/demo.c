@@ -58,10 +58,10 @@ int main(void) {
 	p->x = 1.0f; p->y = 2.0f; p->z = 3.0f; p->health = 100;
 
 	E_SpawnEntity(ec);
-	printf("Entities: %u active.\n", E_GetCount(ec));
+	printf("Entities: %lu active.\n", E_GetCount(ec));
 
 	E_FreeEntity(ec, h1);
-	printf("After free: %u active.\n", E_GetCount(ec));
+	printf("After free: %lu active.\n", E_GetCount(ec));
 
 	/* Guard check */
 	Mem_CheckAllGuards();

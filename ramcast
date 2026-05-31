@@ -53,51 +53,51 @@ run_in_container() {
 # --- Tasks ---
 task_lib() {
 	print_header "Building DC library..."
-	run_in_container make $(MAKE_OPTS) libramcast.a
+	run_in_container make ${MAKE_OPTS} libramcast.a
 	run_in_container ls -lh lib/libramcast.a
 }
 
 task_test() {
 	print_header "Building DC test binaries..."
-	run_in_container make $(MAKE_OPTS) test
+	run_in_container make ${MAKE_OPTS} test
 	print_header "Done! Binaries in elf/."
 }
 
 task_example() {
 	print_header "Building example..."
-	run_in_container make $(MAKE_OPTS) example
+	run_in_container make ${MAKE_OPTS} example
 	print_header "Done! Run with: elf/demo.elf"
 }
 
 task_pc() {
 	print_header "Building PC library..."
-	make $(MAKE_OPTS) pc
+	make ${MAKE_OPTS} pc
 	print_header "Done!"
 	ls -lh lib/libramcast_pc.a
 }
 
 task_test_pc() {
 	print_header "Building and running PC tests..."
-	make $(MAKE_OPTS) test_pc
+	make ${MAKE_OPTS} test_pc
 	print_header "PC tests complete!"
 }
 
 task_demo_pc() {
 	print_header "Building and running PC demo..."
-	make $(MAKE_OPTS) demo_pc
+	make ${MAKE_OPTS} demo_pc
 	print_header "PC demo complete!"
 }
 
 task_all() {
 	print_header "Building everything..."
-	run_in_container make $(MAKE_OPTS) all
+	run_in_container make ${MAKE_OPTS} all
 	task_pc
 	print_header "Full build complete!"
 }
 
 task_install() {
 	print_header "Installing ramcast..."
-	run_in_container make $(MAKE_OPTS) install
+	run_in_container make ${MAKE_OPTS} install
 	print_header "Installation complete!"
 }
 
