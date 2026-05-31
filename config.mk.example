@@ -2,10 +2,6 @@
 # Copy to config.mk and edit for your setup.
 # config.mk is gitignored; this file is the documented default.
 
-# Target platform for DC tests/demo
-# Options: hardware, emulator (both use SQ, same binary now)
-RAMCAST_TARGET := emulator
-
 # Debug options
 DEBUG := no
 WITH_GUARDS := yes

@@ -108,15 +108,7 @@ Resolves a handle to a raw pointer.
 
 ## ⚡ Hardware Features
 
-### Configuration (`RAMCAST_TARGET`)
-Controlled via `config.mk` or `make RAMCAST_TARGET=...`.
-- **`hardware`** / **`emulator`**: Both enable SQ burst writes (`libramcast.a`). The `synco` instruction was removed — it only exists on SH-4A, not the SH7750 in Dreamcast.
-- **PC**: Build with `make pc` for native Linux testing (`libramcast_pc.a`).
-
-### Library Variants
-The build system generates two libraries:
-- `libramcast.a`: Dreamcast variant with Store Queue optimizations.
-- `libramcast_pc.a`: Native PC variant for host debugging.
+### Build Variants
 
 ### `Mem_ZeroSQ(void *dest, size_t size)`
 Zeroes memory using Store Queues. (Requires 32-byte alignment).

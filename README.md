@@ -12,7 +12,7 @@
 - **Tag System**: Group allocations by `RC_TAG_LEVEL`, `RC_TAG_ENEMY`, etc., and free them all instantly with `Mem_FreeTag()`.
 - **Entity Container**: A high-performance, handle-based entity manager with O(1) removals (Swap-and-Pop) and automatic defragmentation.
 - **Multi-Target Support**:
-	- `libramcast.a` (DC — HW/emulator): Store Queue burst writes for real hardware and Flycast/Redream.
+	- `libramcast.a` (DC): Store Queue burst writes for Dreamcast hardware and emulators.
 	- `libramcast_pc.a` (PC): Native Linux build with the same Island API. Perfect for GDB/Valgrind debugging.
 - **Safety First**: Optional canary guards (`0xDEADBEEF`) detect buffer overflows instantly.
 
@@ -92,7 +92,6 @@ You can customize `ramcast` by editing `config.mk` (copy from `config.mk.example
 
 | Flag               | Default    | Description                                                           |
 | ------------------ | ---------- | --------------------------------------------------------------------- |
-| `RAMCAST_TARGET`   | `emulator` | Target platform: `hardware` or `emulator` (both use SQ, same binary). |
 | `USE_SQ`           | `yes`      | Set to `no` to disable Store Queue writes (debugging only).           |
 | `WITH_GUARDS`      | `yes`      | Enables memory corruption detection (Canaries).                       |
 | `DEBUG`            | `no`       | Builds with debug symbols (`-g`).                                     |

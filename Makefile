@@ -75,7 +75,7 @@ ALL_LDFLAGS  := $(KOS_LDFLAGS)
 ALL_LIBS     := $(CUSTOM_LIBS) $(KOS_LIBS)
 
 # PC compilation
-PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_PC -DRAMCAST_EMULATOR_MODE -g -O2 -Wall
+PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_PC -g -O2 -Wall
 PC_LDFLAGS  := -pthread -L$(LIB_DIR) -lramcast_pc
 
 # Objects
@@ -208,7 +208,6 @@ uninstall:
 # ------------------------------------------------------ #
 config:
 	@echo "=== ramcast Configuration ==="
-	@echo "TARGET:     $(RAMCAST_TARGET)"
 	@echo "USE_SQ:     $(if $(filter no,$(USE_SQ)),no,yes)"
 	@echo "DEBUG:      $(DEBUG)"
 	@echo "GUARDS:     $(WITH_GUARDS)"
