@@ -43,7 +43,7 @@ void test_asset_loading() {
 
 int main() {
     Mem_Init(0);
-    Mem_InitManagedHeap(2 * 1024 * 1024);
+    Mem_InitManagedHeap(MEM_MB(2));
     Asset_Init();
 
     printf("========== ramcast Dynamic Asset Pool Test ==========\n");

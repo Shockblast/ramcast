@@ -55,15 +55,15 @@ void benchmark_transfer(size_t size) {
 int main() {
 	Mem_Init(0);
 	/* We need at least 20MB for the 10MB bench (src + dst) */
-	Mem_InitManagedHeap(25 * 1024 * 1024); 
+	Mem_InitManagedHeap(MEM_MB(25)); 
 	printf("========== ramcast Performance Benchmarks ==========\n");
 	
-	benchmark_transfer(1 * 1024);        /* 1 KB */
-	benchmark_transfer(10 * 1024);       /* 10 KB */
-	benchmark_transfer(100 * 1024);      /* 100 KB */
-	benchmark_transfer(1024 * 1024);     /* 1 MB */
-	benchmark_transfer(5 * 1024 * 1024); /* 5 MB */
-	benchmark_transfer(10 * 1024 * 1024);/* 10 MB */
+	benchmark_transfer(MEM_KB(1));        /* 1 KB */
+	benchmark_transfer(MEM_KB(10));       /* 10 KB */
+	benchmark_transfer(MEM_KB(100));      /* 100 KB */
+	benchmark_transfer(MEM_MB(1));     /* 1 MB */
+	benchmark_transfer(MEM_MB(5)); /* 5 MB */
+	benchmark_transfer(MEM_MB(10));/* 10 MB */
 	
 	printf("==================================================\n");
 	printf("\n[Infinite Loop for Log Reading]\n");

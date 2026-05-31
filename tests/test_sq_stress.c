@@ -2,7 +2,7 @@
 #include <ramcast.h>
 #include <arch/timer.h>
 
-#define STRESS_BUFFER_SIZE (8 * 1024 * 1024) /* 8MB of RAM */
+#define STRESS_BUFFER_SIZE MEM_MB(8) /* 8MB of RAM */
 
 void run_sq_stress_test() {
 	void *buffer = Mem_Alloc(STRESS_BUFFER_SIZE);
@@ -86,7 +86,7 @@ void run_sq_stress_test() {
 
 int main() {
 	Mem_Init(0);
-	Mem_InitManagedHeap(10 * 1024 * 1024);
+	Mem_InitManagedHeap(MEM_MB(10));
 
 	printf("========== ramcast SQ Stress & Trap Test ==========\n");
 	run_sq_stress_test();

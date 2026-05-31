@@ -11,7 +11,7 @@ int main() {
 	printf("Default margin: %zu bytes (OK)\n", ramcast_stack_margin);
 
 	/* Set Custom Margin (256KB) */
-	size_t custom_margin = 256 * 1024;
+	size_t custom_margin = MEM_KB(256);
 	Mem_SetStackSafetyMargin(custom_margin);
 	
 	assert(ramcast_stack_margin == custom_margin);

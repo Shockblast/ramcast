@@ -65,7 +65,7 @@ MEM_ATTR_COLD void Mem_Init(size_t initial_size) {
 #endif
 
 	RAMCAST_LOG("[RAMCAST] Initializing heap (%u MB)... Canary: %s\n", 
-		(unsigned int)(mem_pool_total / 1024 / 1024),
+		(unsigned int)(mem_pool_total / MEM_MB(1)),
 #if MEM_CANARY_ENABLED
 		"ENABLED"
 #else

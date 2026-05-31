@@ -75,7 +75,7 @@ int main() {
 	printf("========== ramcast Unit Tests ==========\n");
 	
 	Mem_Init(0);
-	Mem_InitManagedHeap(1024 * 1024);
+	Mem_InitManagedHeap(MEM_MB(1));
 	
 	test_initialization();
 	test_islands();

@@ -15,7 +15,7 @@ MEM_ATTR_COLD const char *mem_format_size(size_t bytes) {
 	char *buf = bufs[idx];
 	idx = (idx + 1) % 4;
 
-	if (bytes >= 1024 * 1024) snprintf(buf, 32, "%.2f MB", bytes / (1024.0 * 1024.0));
+	if (bytes >= MEM_MB(1)) snprintf(buf, 32, "%.2f MB", bytes / (double)MEM_MB(1));
 	else if (bytes >= 1024) snprintf(buf, 32, "%.2f KB", bytes / 1024.0);
 	else snprintf(buf, 32, "%zu B", bytes);
 	return buf;
@@ -123,7 +123,7 @@ MEM_ATTR_HOT size_t Mem_GetTotalRAM(void) {
 	/* On PC, return the actual pool size if initialized, else a default */
 	if (mem_pool_total > 0)
 		return mem_pool_total;
-	return 32 * 1024 * 1024;
+	return MEM_MB(32);
 #endif
 }
 
@@ -198,7 +198,7 @@ MEM_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
 MEM_ATTR_COLD void Mem_DumpMap(void) {
 #ifndef PLATFORM_PC
 	const int SECTORS_PER_LINE = 8;
-	const size_t SECTOR_SIZE = 128 * 1024; /* 128KB per sector */
+	const size_t SECTOR_SIZE = MEM_KB(128); /* 128KB per sector */
 	/* Cache boundaries to avoid calling sbrk(0) repeatedly */
 	extern char end[];
 	uintptr_t linker_end = (uintptr_t)end;
@@ -207,9 +207,9 @@ MEM_ATTR_COLD void Mem_DumpMap(void) {
 	uintptr_t stack_boundary = mem_top - ramcast_stack_margin;
 
 	const size_t RAM_TOTAL = (mem_top - RAM_BASE_ADDRESS);
-	const int TOTAL_MB = (RAM_TOTAL + (1024*1024) - 1) / (1024*1024);
+	const int TOTAL_MB = (int)((RAM_TOTAL + MEM_MB(1) - 1) / MEM_MB(1));
 
-	dbgio_printf("\n--- Physical RAM Map (%zuMB Grid) ---\n", RAM_TOTAL / (1024*1024));
+	dbgio_printf("\n--- Physical RAM Map (%zuMB Grid) ---\n", RAM_TOTAL / MEM_MB(1));
 	dbgio_printf("Legend: [B]inary, [H]eap(KOS), [I]sland, [M]anaged, [f]ree, [S]tack, [.]Empty\n");
 	dbgio_printf("Line = 1MB | Character = 128KB\n\n");
 
@@ -217,7 +217,7 @@ MEM_ATTR_COLD void Mem_DumpMap(void) {
 		dbgio_printf("%02dMB: [", mb);
 		
 		for (int s = 0; s < SECTORS_PER_LINE; s++) {
-			uintptr_t addr = RAM_BASE_ADDRESS + (mb * (1024*1024)) + (s * SECTOR_SIZE);
+			uintptr_t addr = RAM_BASE_ADDRESS + (mb * MEM_MB(1)) + (s * SECTOR_SIZE);
 			char c = '.';
 
 			/* 1. Binary / KOS Static Area */

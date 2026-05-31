@@ -43,7 +43,7 @@ void test_alignment() {
 
 int main() {
 	Mem_Init(0);
-	Mem_InitManagedHeap(512 * 1024); /* Enough for alignment tests */
+	Mem_InitManagedHeap(MEM_KB(512)); /* Enough for alignment tests */
 	printf("========== ramcast Alignment Tests ==========\n");
 	test_alignment();
 	printf("============================================\n");

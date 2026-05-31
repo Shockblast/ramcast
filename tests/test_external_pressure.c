@@ -22,14 +22,13 @@ int main(int argc, char **argv) {
 
 	// 1. Simulate "Hostile" External Reservation
 	printf("===> Reserving %d MB via native malloc()...\n", EXTERNAL_RESERVATION_MB);
-	void *external_ptr = malloc(EXTERNAL_RESERVATION_MB * 1024 * 1024);
+	void *external_ptr = malloc(MEM_MB(EXTERNAL_RESERVATION_MB));
 	if (!external_ptr) {
 		printf("FAILED: Could not reserve external memory!\n");
 		return -1;
 	}
-	
-	// Fill it to ensure physical pages are mapped
-	memset(external_ptr, 0xAA, EXTERNAL_RESERVATION_MB * 1024 * 1024);
+
+	memset(external_ptr, 0xAA, MEM_MB(EXTERNAL_RESERVATION_MB));
 	print_kos_stats();
 
 	// 2. Init ramcast AFTER external reservation

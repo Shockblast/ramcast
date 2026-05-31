@@ -45,7 +45,7 @@ void test_managed_stress() {
 
 int main() {
 	Mem_Init(0);
-	Mem_InitManagedHeap(2 * 1024 * 1024); /* 2MB for stress testing */
+	Mem_InitManagedHeap(MEM_MB(2)); /* 2MB for stress testing */
 	
 	/* Seed with hardware timer for unique results each run */
 	srand((unsigned int)timer_ms_gettime64());

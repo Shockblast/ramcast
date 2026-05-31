@@ -45,7 +45,7 @@ void test_erase_logic() {
 
 int main() {
 	Mem_Init(0);
-	Mem_InitManagedHeap(1 * 1024 * 1024);
+	Mem_InitManagedHeap(MEM_MB(1));
 
 	printf("========== ramcast Erase/Purge Tests ==========\n");
 	test_erase_logic();
