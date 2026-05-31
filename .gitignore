@@ -16,7 +16,6 @@
 
 # 4. Allow Build System Configuration (Templates only)
 !Makefile
-!objs.mk
 !config.mk.example
 !config.sh.example
 !ramcast

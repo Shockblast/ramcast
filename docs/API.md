@@ -97,7 +97,7 @@ Reserves a slot for a new entity.
 Removes an entity.
 - **Swap-and-Pop**: Moves the last entity into the hole of the removed one to keep memory contiguous.
 - **Smart Update**: Updates internal maps so that handles to the moved entity remain valid.
-- **Automatic Invalidation**: Uses `ram_cache_inval` to ensure CPU sees the move.
+- **Cache Coherent**: Uses `Mem_CopySQ` which internally invalidates cache. No stale data visible to CPU.
 
 ### `void *E_HandleToPtr(e_container_t container, e_handle_t handle)`
 Resolves a handle to a raw pointer.
@@ -110,15 +110,13 @@ Resolves a handle to a raw pointer.
 
 ### Configuration (`RAMCAST_TARGET`)
 Controlled via `config.mk` or `make RAMCAST_TARGET=...`.
-- **`hardware`**: Enables `synco`, `ocbi`, and SQ burst writes for real console.
-- **`emulator`**: Optimized for Flycast/Redream. Uses SQ but skips slow synchronization.
-- **`generic`**: Safe C-standard fallbacks for max compatibility.
+- **`hardware`** / **`emulator`**: Both enable SQ burst writes (`libramcast.a`). The `synco` instruction was removed — it only exists on SH-4A, not the SH7750 in Dreamcast.
+- **PC**: Build with `make pc` for native Linux testing (`libramcast_pc.a`).
 
 ### Library Variants
-The build system generates three separate libraries to suit different needs:
-- `libramcast.a`: Full hardware optimizations.
-- `libramcast_emu.a`: Emulator optimizations.
-- `libramcast_std.a`: Generic fallback.
+The build system generates two libraries:
+- `libramcast.a`: Dreamcast variant with Store Queue optimizations.
+- `libramcast_pc.a`: Native PC variant for host debugging.
 
 ### `Mem_ZeroSQ(void *dest, size_t size)`
 Zeroes memory using Store Queues. (Requires 32-byte alignment).

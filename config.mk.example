@@ -1,75 +1,16 @@
-# ------------------------------------------------------ #
-# ramcast - Memory Manager Configuration            #
-# ------------------------------------------------------ #
+# ramcast Configuration Template
+# Copy to config.mk and edit for your setup.
+# config.mk is gitignored; this file is the documented default.
 
-# --- KOS Environment ---
-# These should be set by your environment or the ./ramcast script
-# If not set, provide an error message
-
-ifndef KOS_BASE
-    # Only error if we are NOT building for PC or cleaning
-    ifeq ($(filter pc clean cleanall,$(MAKECMDGOALS)),)
-        $(error KOS_BASE is not set. Please source your KOS environment or use the ./ramcast script)
-    endif
-endif
-
-ifndef KOS_PORTS
-KOS_PORTS := $(KOS_BASE)/../kos-ports
-endif
-
-# --- Target Platform Configuration ---
-# This selects which library variant to use by default when building 
-# the internal tests and example demo (elf/*.elf).
-#
-# Options: 
-#   hardware: Real Dreamcast hardware (enables SQ and Sync barriers)
-#   emulator: Optimized for emulators (enables SQ, skips Sync barriers)
-#   generic:  Standard C fallback (no SH-4 specific instructions)
+# Target platform for DC tests/demo
+# Options: hardware, emulator (both use SQ, same binary now)
 RAMCAST_TARGET := emulator
 
-# --- Security & Debug Options ---
-# Enable debug symbols (-g)
+# Debug options
 DEBUG := no
-
-# Enable memory guard patterns (canaries) to detect overflows
 WITH_GUARDS := yes
-
-# Enable verbose memory logging
 WITH_MEM_LOGGING := no
 
-
-# --- Build Directories ---
+# Build directories
 BUILD_DIR := build
-SRC_DIR   := src
 INC_DIR   := include
-TEST_DIR  := tests
-
-# --- NOTE: Compiler and Linker Flags ---
-# KOS_CC, KOS_CFLAGS, KOS_LDFLAGS, KOS_LIBS, etc. are defined by:
-#   include $(KOS_BASE)/Makefile.rules
-# in the main Makefile. We don't override them here.
-
-# --- Custom Flags (added to KOS defaults) ---
-CUSTOM_CFLAGS := -I$(INC_DIR)
-
-# Add debug flags if enabled
-ifeq ($(DEBUG),yes)
-	CUSTOM_CFLAGS += -g -DDEBUG
-endif
-
-# Add guard patterns if enabled
-ifeq ($(WITH_GUARDS),yes)
-	CUSTOM_CFLAGS += -DMEM_CANARY_ENABLED
-endif
-
-# Add verbose logging if enabled
-ifeq ($(WITH_MEM_LOGGING),yes)
-	CUSTOM_CFLAGS += -DMEM_VERBOSE_LOGGING
-endif
-
-
-# --- Custom Libraries (optional) ---
-CUSTOM_LIBS :=
-
-# --- Phony Targets ---
-.PHONY: all clean test

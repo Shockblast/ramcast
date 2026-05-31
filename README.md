@@ -12,16 +12,14 @@
 - **Tag System**: Group allocations by `RC_TAG_LEVEL`, `RC_TAG_ENEMY`, etc., and free them all instantly with `Mem_FreeTag()`.
 - **Entity Container**: A high-performance, handle-based entity manager with O(1) removals (Swap-and-Pop) and automatic defragmentation.
 - **Multi-Target Support**:
-	- `RAMCAST_TARGET=hardware`: Unlocks `synco`, `ocbi`, and full SQ performance for real Dreamcast hardware.
-	- `RAMCAST_TARGET=emulator`: Optimized for Flycast/Redream. Uses SQ but skips slow synchronization barriers.
-	- `RAMCAST_TARGET=generic`: Safe C-standard fallbacks. No SH-4 specific instructions.
-	- `PLATFORM_PC`: **(New)** Native Linux/Host version. Uses system `malloc` with the same Island API. Perfect for GDB/Valgrind debugging on the host.
+	- `libramcast.a` (DC — HW/emulator): Store Queue burst writes for real hardware and Flycast/Redream.
+	- `libramcast_pc.a` (PC): Native Linux build with the same Island API. Perfect for GDB/Valgrind debugging.
 - **Safety First**: Optional canary guards (`0xDEADBEEF`) detect buffer overflows instantly.
 
 ![Store Queue Benchmark](docs/sq_bench.png)
 
 
-*Benchmark running on Flycast with `RAMCAST_TARGET=emulator` - 187 MB/s throughput!*
+*Benchmark running on Flycast - 187 MB/s throughput!*
 
 ---
 
@@ -40,27 +38,23 @@ git clone https://github.com/Shockblast/ramcast
 cd ramcast
 
 # Build for Dreamcast and Install
-make clean
 make install
 
 # Build for PC (Native Host)
-./ramcast pc
+make pc
 ```
 
-This will generate the following library variants in `lib/` (and install DC variants in `$KOS_BASE/addons/lib/dreamcast/`):
-- `libramcast.a` (Hardware variant)
-- `libramcast_emu.a` (Emulator variant)
-- `libramcast_std.a` (Standard/Generic variant)
-- `libramcast_pc.a` (Native PC variant, size defined at runtime)
+This will generate the following libraries in `lib/` (installed to `$KOS_BASE/addons/`):
+- `libramcast.a` (Dreamcast variant with SQ)
+- `libramcast_pc.a` (Native PC variant)
 
 Headers will be copied to `$KOS_BASE/addons/include/`.
 
 ### 2. Linking in Your Project
-Add the desired `ramcast` variant to your project's `Makefile`. Usually, you'll want to link against the variant that matches your current target:
+Add `ramcast` to your project's `Makefile`:
 
 ```makefile
-# Example: Linking the emulator-optimized version
-KOS_LIBS += -lramcast_emu
+KOS_LIBS += -lramcast
 ```
 
 ### 3. Code Example
@@ -93,13 +87,13 @@ int main() {
 
 ## ⚙️ Configuration
 
-You can customize `ramcast` by editing `config.mk` or passing flags to `make`.
+You can customize `ramcast` by editing `config.mk` (copy from `config.mk.example`) or passing flags to `make`.
 > **Pro Tip**: Copy `config.mk.example` to `config.mk` to override options locally without modifying tracked files.
 
 | Flag               | Default    | Description                                                           |
 | ------------------ | ---------- | --------------------------------------------------------------------- |
-| `RAMCAST_TARGET`   | `emulator` | Target platform: `hardware`, `emulator`, or `generic`.                |
-| `WITH_32MB_RAM`   | `no`       | Target 32MB RAM mod (affects pool sizing on DC and PC).               |
+| `RAMCAST_TARGET`   | `emulator` | Target platform: `hardware` or `emulator` (both use SQ, same binary). |
+| `USE_SQ`           | `yes`      | Set to `no` to disable Store Queue writes (debugging only).           |
 | `WITH_GUARDS`      | `yes`      | Enables memory corruption detection (Canaries).                       |
 | `DEBUG`            | `no`       | Builds with debug symbols (`-g`).                                     |
 | `WITH_MEM_LOGGING` | `no`       | Enables verbose memory logging (significant performance impact).       |
