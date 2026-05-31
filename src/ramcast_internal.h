@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 #include <stddef.h>
+
+#define MEM_FREETAG_MAX_BATCH 512
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,10 +17,13 @@
 #ifndef PLATFORM_PC
 #include <arch/arch.h>
 #include <dc/sq.h>
-#define RAMCAST_LOCK()
-#define RAMCAST_UNLOCK()
-#define MANAGED_LOCK()
-#define MANAGED_UNLOCK()
+/* Interrupt safety via SR.IMASK (not BL bit — BL+exception = manual reset!) */
+extern int      ram_irq_depth;
+extern uint32_t ram_irq_saved_sr;
+#define RAMCAST_LOCK()   do { if (ram_irq_depth++ == 0) ram_irq_saved_sr = ram_irq_disable(); } while(0)
+#define RAMCAST_UNLOCK() do { if (--ram_irq_depth == 0) ram_irq_restore(ram_irq_saved_sr); } while(0)
+#define MANAGED_LOCK()   RAMCAST_LOCK()
+#define MANAGED_UNLOCK() RAMCAST_UNLOCK()
 #else
 #include <pthread.h>
 #include <stdbool.h>

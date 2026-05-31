@@ -33,7 +33,7 @@ void test_alignment() {
 	printf("  ✓ Island allocation alignment OK\n");
 	
 	/* Test island header alignment */
-	mem_island_t i2 = Mem_CreateSequentialIsland("AlignSeq", 1024, 101, ISL_STATIC);
+	mem_island_t i2 = Mem_CreateIsland("AlignSeq", 1024, 101, ISL_STATIC);
 	if (((uintptr_t)i2 % 32) != 0) {
 		printf("  FAILED: Island header %p is NOT 32-byte aligned!\n", (void *)i2);
 		assert(0);

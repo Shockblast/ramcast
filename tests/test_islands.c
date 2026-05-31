@@ -8,9 +8,9 @@ void test_island_contiguity() {
 	printf("Testing Sequential Island Contiguity...\n");
 	
 	/* Create several sequential islands */
-	mem_island_t i1 = Mem_CreateSequentialIsland("I1", 1024, 1, ISL_STATIC);
-	mem_island_t i2 = Mem_CreateSequentialIsland("I2", 1024, 2, ISL_STATIC);
-	mem_island_t i3 = Mem_CreateSequentialIsland("I3", 1024, 3, ISL_STATIC);
+	mem_island_t i1 = Mem_CreateIsland("I1", 1024, 1, ISL_STATIC);
+	mem_island_t i2 = Mem_CreateIsland("I2", 1024, 2, ISL_STATIC);
+	mem_island_t i3 = Mem_CreateIsland("I3", 1024, 3, ISL_STATIC);
 	
 	assert(i1 != NULL && i2 != NULL && i3 != NULL);
 	

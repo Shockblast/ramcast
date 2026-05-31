@@ -113,9 +113,6 @@ void E_FreeEntity(e_container_t container, e_handle_t handle) {
 		/* Intelligent SQ Move: Fast burst */
 		ram_pref(src);
 		Mem_CopySQ(dst, src, c->entity_size);
-		
-		/* Kill cache ghosts: Ensure CPU sees the moved entity in its new home */
-		ram_cache_inval(dst, c->entity_size);
 
 		/* Update mapping for the moved entity */
 		uint32_t moved_h_idx = c->index_to_handle[last_data_idx];

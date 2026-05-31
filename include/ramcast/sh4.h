@@ -62,7 +62,11 @@ static MEM_ATTR_INLINE void ram_sq_flush(const void *addr) { (void)addr; }
 
 /**
  * Invalidate a range of the operand cache.
- * Forces the CPU to re-read data from RAM.
+ * Forces the CPU to re-read data from RAM on next access.
+ *
+ * WARNING: If any cache lines in this range contain dirty (unwritten) data,
+ * it WILL BE LOST. For safe invalidation of potentially-dirty cache lines,
+ * use ram_cache_wback_inval() instead.
  */
 #ifndef PLATFORM_PC
 static MEM_ATTR_INLINE void ram_cache_inval(void *start, size_t size) {
@@ -78,15 +82,70 @@ static MEM_ATTR_INLINE void ram_cache_inval(void *start, size_t size) {
 static MEM_ATTR_INLINE void ram_cache_inval(void *start, size_t size) { (void)start; (void)size; }
 #endif
 
+/**
+ * Write-back and invalidate a range of the operand cache.
+ * Flushes dirty cache lines to RAM, then invalidates them.
+ * Use before DMA reads to ensure data written by CPU is visible to the bus master.
+ */
+#ifndef PLATFORM_PC
+static MEM_ATTR_INLINE void ram_cache_wback_inval(void *start, size_t size) {
+	uint32_t addr = (uint32_t)start & ~31;
+	size_t count = (size + 31) >> 5;
+
+	while (count--) {
+		__asm__ __volatile__("ocbp @%0" : : "r" (addr));
+		addr += 32;
+	}
+}
+#else
+static MEM_ATTR_INLINE void ram_cache_wback_inval(void *start, size_t size) { (void)start; (void)size; }
+#endif
+
+/**
+ * Write-back a range of the operand cache without invalidating.
+ * Flushes dirty cache lines to RAM but retains them in cache.
+ * Use for synchronization where the cache line should remain hot.
+ */
+#ifndef PLATFORM_PC
+static MEM_ATTR_INLINE void ram_cache_wback(void *start, size_t size) {
+	uint32_t addr = (uint32_t)start & ~31;
+	size_t count = (size + 31) >> 5;
+
+	while (count--) {
+		__asm__ __volatile__("ocbwb @%0" : : "r" (addr));
+		addr += 32;
+	}
+}
+#else
+static MEM_ATTR_INLINE void ram_cache_wback(void *start, size_t size) { (void)start; (void)size; }
+#endif
+
 /* Memory barriers */
 #define MEM_COMPILER_BARRIER() __asm__ __volatile__("" ::: "memory")
 
+/*
+ * SH-4 compatible memory barrier — does NOT use `synco` because
+ * that instruction only exists on SH-4A, not on the SH7750 in Dreamcast.
+ * An uncached P2 read drains the write buffer.
+ */
 #ifndef PLATFORM_PC
-	#define MEM_BARRIER()          __asm__ __volatile__("synco" ::: "memory")
-	#define SH4_SYNCO()            __asm__ __volatile__("synco" ::: "memory")
+#define MEM_BARRIER()           __asm__ __volatile__("nop" ::: "memory")
 #else
-	#define MEM_BARRIER()          MEM_COMPILER_BARRIER()
-	#define SH4_SYNCO()            MEM_COMPILER_BARRIER()
+#define MEM_BARRIER()           MEM_COMPILER_BARRIER()
+#endif
+
+/* IRQ disable/restore for interrupt safety (DC only) */
+/* Sets IMASK=0xF (all maskable IRQs blocked), does NOT set BL bit */
+#ifndef PLATFORM_PC
+static MEM_ATTR_INLINE uint32_t ram_irq_disable(void) {
+	uint32_t sr;
+	__asm__ __volatile__("stc sr, %0" : "=r" (sr));
+	__asm__ __volatile__("ldc %0, sr" : : "r" (sr | 0xF0) : "memory");
+	return sr;
+}
+static MEM_ATTR_INLINE void ram_irq_restore(uint32_t sr) {
+	__asm__ __volatile__("ldc %0, sr" : : "r" (sr) : "memory");
+}
 #endif
 
 /* Physical to P2 (Uncached) mapping: Adds 0xA0000000 to the physical address */

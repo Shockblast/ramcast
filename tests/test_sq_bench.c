@@ -118,10 +118,8 @@ int main() {
 	
 	printf("\n" C_BOLD "========== ramcast Performance Benchmark ==========" C_RESET "\n");
 	
-	#if defined(RAMCAST_USE_SQ) && defined(RAMCAST_USE_SYNCO)
-		printf("Target: " C_GREEN "Hardware Mode (SQ + Synco Enabled)" C_RESET "\n");
-	#elif defined(RAMCAST_USE_SQ)
-		printf("Target: " C_YELLOW "Emulator Mode (SQ Enabled, Synco Disabled)" C_RESET "\n");
+	#if defined(RAMCAST_USE_SQ)
+		printf("Target: " C_YELLOW "Hardware/Emulator Mode (SQ Enabled)" C_RESET "\n");
 	#else
 		printf("Target: " C_RED "Standard Mode (Generic C Fallback)" C_RESET "\n");
 	#endif

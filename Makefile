@@ -53,11 +53,11 @@ ALL_LDFLAGS = $(KOS_LDFLAGS)
 ALL_LIBS = $(CUSTOM_LIBS) $(KOS_LIBS)
 
 # Flags for Hardware Version
-HW_CFLAGS  = $(ALL_CFLAGS) -DRAMCAST_USE_SYNCO -DRAMCAST_USE_SQ
+HW_CFLAGS  = $(ALL_CFLAGS) -DRAMCAST_USE_SQ
 # Flags for Emulator Version
-EMU_CFLAGS = $(ALL_CFLAGS) -DRAMCAST_USE_SQ -URAMCAST_USE_SYNCO
+EMU_CFLAGS = $(ALL_CFLAGS) -DRAMCAST_USE_SQ
 # Flags for Standard Version
-STD_CFLAGS = $(ALL_CFLAGS) -URAMCAST_USE_SQ -URAMCAST_USE_SYNCO
+STD_CFLAGS = $(ALL_CFLAGS) -URAMCAST_USE_SQ
 
 # ------------------------------------------------------ #
 # Build Rules                                            #
@@ -94,7 +94,7 @@ $(TARGET_LIB_STD): $(OBJS_STD)
 # (Default to the library specified in config.mk via TARGET_SEL)
 ifeq ($(RAMCAST_TARGET),hardware)
     TARGET_LINK_LIB = $(TARGET_LIB)
-    TEST_CFLAGS     = -DRAMCAST_USE_SQ -DRAMCAST_USE_SYNCO
+    TEST_CFLAGS     = -DRAMCAST_USE_SQ
 else ifeq ($(RAMCAST_TARGET),emulator)
     TARGET_LINK_LIB = $(TARGET_LIB_EMU)
     TEST_CFLAGS     = -DRAMCAST_USE_SQ

@@ -21,6 +21,12 @@ _ram_sq_flush_real:
 	mov.l	sq_base, r2
 	or	r2, r0
 	pref	@r0
+	/* 3 NOPs after PREF: SH-4 errata workaround.
+	 * If an exception occurs within 3 instructions after PREF,
+	 * the SQ store may execute out of order, corrupting the transfer. */
+	nop
+	nop
+	nop
 	rts
 	nop
 

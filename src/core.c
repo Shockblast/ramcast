@@ -17,6 +17,9 @@ void (*ramcast_print_func)(const char *, ...) = NULL;
 
 #ifdef PLATFORM_PC
 pthread_mutex_t managed_mutex;
+#else
+int ram_irq_depth = 0;
+uint32_t ram_irq_saved_sr = 0;
 #endif
 
 void Mem_SetPrintFunc(void (*func)(const char *, ...)) {
@@ -169,7 +172,11 @@ void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 	}
 	
 	/* Memory barrier to ensure SQ is finished BEFORE restoring QACR */
-	SH4_SYNCO();
+	MEM_BARRIER();
+
+	/* Invalidate destination cache lines — SQ bypasses cache, so stale
+	 * cached data would be seen by the CPU on reads. */
+	ram_cache_inval(dest, size);
 
 	SH4_QACR0 = old_qacr0;
 	SH4_QACR1 = old_qacr1;
@@ -201,7 +208,7 @@ void * MEM_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 		}
 		
 		/* Memory barrier */
-		SH4_SYNCO();
+		MEM_BARRIER();
 
 		SH4_QACR0 = old_qacr0;
 		SH4_QACR1 = old_qacr1;
@@ -258,32 +265,32 @@ void MEM_ATTR_HOT Mem_EraseTag(int tag) {
 	if (tag == RC_TAG_NONE) return;
 	RAMCAST_LOCK();
 
-	/* 1. Wipe and Free in Managed Heap */
+	/* 1. Wipe and Free in Managed Heap — collect then free (avoids O(n²)) */
+	void *ptrs[MEM_FREETAG_MAX_BATCH];
+	size_t sizes[MEM_FREETAG_MAX_BATCH];
+	int count = 0;
+
 	mem_block_t *curr = fast_head;
-	while (curr) {
+	while (curr && count < MEM_FREETAG_MAX_BATCH) {
 		if (!curr->free && curr->tag == tag) {
-			void *data_ptr = (void *)(curr + 1);
-			
-			/* Wipe before freeing, but preserve canary to avoid crash in Mem_Free */
-			size_t wipe_size = curr->size;
-
-			#if MEM_CANARY_ENABLED
-			if (wipe_size >= MEM_CANARY_SIZE) wipe_size -= MEM_CANARY_SIZE;
-			#endif
-
-			Mem_ZeroSQ(data_ptr, wipe_size);
-			
-			/* Kill cache ghosts so subsequent reads see the zeros */
-			ram_cache_inval(data_ptr, wipe_size);
-			
-			/* Now free it */
-			mem_free_locked(data_ptr);
-			
-			curr = fast_head; 
-			continue;
+			ptrs[count] = curr + 1;
+			sizes[count] = curr->size;
+			count++;
 		}
 		curr = curr->next;
 	}
+
+	for (int i = 0; i < count; i++) {
+		size_t wipe_size = sizes[i];
+#if MEM_CANARY_ENABLED
+		if (wipe_size >= MEM_CANARY_SIZE) wipe_size -= MEM_CANARY_SIZE;
+#endif
+		Mem_ZeroSQ(ptrs[i], wipe_size);
+		mem_free_locked(ptrs[i]);
+	}
+
+	if (count >= MEM_FREETAG_MAX_BATCH)
+		RAMCAST_LOG("[RAMCAST WARN] Mem_EraseTag(%d): hit batch limit (%d)\n", tag, MEM_FREETAG_MAX_BATCH);
 
 	/* 2. Wipe and Reset Islands with this tag */
 	struct mem_island_s *isl = island_head;
@@ -334,6 +341,12 @@ void MEM_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {
 		ptr += 32;
 		s += 8;
 	}
+	/* Memory barrier ensures SQ finishes before restoring QACR */
+	MEM_BARRIER();
+
+	/* Invalidate destination — SQ bypasses cache, CPU would see stale data */
+	ram_cache_inval(dest, size);
+
 	SH4_QACR0 = old_qacr0;
 	SH4_QACR1 = old_qacr1;
 #endif
@@ -381,7 +394,7 @@ void MEM_ATTR_HOT Mem_CopyVRAM(void *dest, const void *src, size_t size) {
 	}
 	
 	/* Ensure all SQ writes are finished BEFORE restoring QACR */
-	SH4_SYNCO();
+	MEM_BARRIER();
 
 	SH4_QACR0 = old_qacr0;
 	SH4_QACR1 = old_qacr1;
@@ -457,7 +470,7 @@ void Mem_Upload8to16(
 	}
 	
 	/* Final flush and restoration */
-	SH4_SYNCO();
+	MEM_BARRIER();
 	SH4_QACR0 = old_qacr0;
 	SH4_QACR1 = old_qacr1;
 #endif

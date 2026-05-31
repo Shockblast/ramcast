@@ -115,18 +115,6 @@ void Mem_EraseTag(int tag);       /* Wipes memory AND frees by tag */
 mem_island_t Mem_CreateIsland(const char *name, size_t size, int tag, mem_type_t type);
 
 /**
- * Create a sequential memory island.
- * 
- * Automatically stacks the new island after the last one created.
- * Useful for one-way loading of level assets.
- * 
- * @param size  Total size of the island
- * @param tag   Tag associated with this island
- * @return      Handle to the new island, or NULL if no space remains
- */
-mem_island_t Mem_CreateSequentialIsland(const char *name, size_t size, int tag, mem_type_t type);
-
-/**
  * Allocate memory from a specific island.
  * 
  * Uses a lightning-fast O(1) bump allocator within the island.

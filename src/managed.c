@@ -74,7 +74,6 @@ static MEM_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	best->tag = tag;
 	
 	void *ptr = (void *)(best + 1);
-	memset(ptr, 0, best->size);
 
 #if MEM_CANARY_ENABLED
 	*(uint32_t *)((uint8_t *)ptr + best->size - MEM_CANARY_SIZE) = MEM_CANARY_VALUE;
@@ -126,7 +125,20 @@ MEM_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size) {
 
 	mem_block_t *block = (mem_block_t *)((uint8_t *)ptr - sizeof(mem_block_t));
 	if (block->magic != MEM_BLOCK_MAGIC) {
-		/* Might be an island allocation? We can't realloc those safely. */
+		/* Might be an island allocation — try same-island fallback */
+		struct mem_island_s *isl = island_head;
+		while (isl) {
+			if ((uint8_t *)ptr >= isl->base && (uint8_t *)ptr < isl->base + isl->used) {
+				void *new_ptr = Mem_IslandAlloc(isl, size);
+				if (!new_ptr) return NULL;
+				size_t copy_size = size;
+				size_t avail = (isl->base + isl->used) - (uint8_t *)ptr;
+				if (copy_size > avail) copy_size = avail;
+				Mem_Copy(new_ptr, ptr, copy_size);
+				return new_ptr;
+			}
+			isl = isl->next;
+		}
 		return NULL;
 	}
 
@@ -231,35 +243,36 @@ void Mem_FreeTag(int tag) {
 		return;
 	}
 
-	/* 2. Clean Managed Heap blocks with this tag (O(N)) */
+	/* 2. Clean Managed Heap blocks with this tag — collect then free (avoids O(n²)) */
 	int freed_count = 0;
-	mem_block_t *curr = fast_head;
+	void *ptrs[MEM_FREETAG_MAX_BATCH];
+	int count = 0;
 
-	while (curr) {
-		/* Safety check for pointer validity within the pool boundaries */
-		if (MEM_UNLIKELY((uint8_t *)curr < (uint8_t *)mem_pool || (uint8_t *)curr >= (uint8_t *)mem_pool + mem_pool_total)) {
-			RAMCAST_LOG("[RAMCAST FATAL] Heap link corrupted! curr=%p is outside pool [%p - %p]\n", 
-					   (void*)curr, (void*)mem_pool, (void*)(mem_pool + mem_pool_total));
+	mem_block_t *curr = fast_head;
+	while (curr && count < MEM_FREETAG_MAX_BATCH) {
+		if ((uint8_t *)curr < (uint8_t *)mem_pool || (uint8_t *)curr >= (uint8_t *)mem_pool + mem_pool_total) {
+			RAMCAST_LOG("[RAMCAST FATAL] Heap link corrupted! curr=%p outside pool\n", (void*)curr);
 			MANAGED_UNLOCK();
 			return;
 		}
-		
-		if (!curr->free && curr->tag == tag) {
-			if (mem_free_locked(curr + 1)) {
-				freed_count++;
-				/* Restart iteration because Mem_Free can coalesce blocks, 
-				   invalidating current and next pointers. */
-				curr = fast_head;
-				continue;
-			}
+		if (curr->magic != MEM_BLOCK_MAGIC) {
+			RAMCAST_ERROR(1, "Mem_FreeTag: Heap corruption at %p!\n", curr);
 		}
-
+		if (!curr->free && curr->tag == tag)
+			ptrs[count++] = curr + 1;
 		curr = curr->next;
 	}
 
-	if (freed_count > 0) {
-		RAMCAST_LOG("Mem_FreeTag(%d): Freed %d blocks from Managed Heap\n", tag, freed_count);
+	for (int i = 0; i < count; i++) {
+		if (mem_free_locked(ptrs[i]))
+			freed_count++;
 	}
+
+	if (count >= MEM_FREETAG_MAX_BATCH)
+		RAMCAST_LOG("[RAMCAST WARN] Mem_FreeTag(%d): hit batch limit (%d)\n", tag, MEM_FREETAG_MAX_BATCH);
+
+	if (freed_count > 0)
+		RAMCAST_LOG("Mem_FreeTag(%d): Freed %d blocks from Managed Heap\n", tag, freed_count);
 	
 	MANAGED_UNLOCK();
 }

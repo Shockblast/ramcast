@@ -3,7 +3,7 @@
 #include <ramcast.h>
 #include "ramcast_internal.h"
 
-MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(const char *name, size_t size, int tag, mem_type_t type) {
+MEM_ATTR_COLD mem_island_t Mem_CreateIsland(const char *name, size_t size, int tag, mem_type_t type) {
 	RAMCAST_LOCK();
 	if (MEM_UNLIKELY(!mem_pool)) Mem_Init(0);
 
@@ -53,10 +53,6 @@ MEM_ATTR_COLD mem_island_t Mem_CreateSequentialIsland(const char *name, size_t s
 
 	RAMCAST_UNLOCK();
 	return island;
-}
-
-mem_island_t Mem_CreateIsland(const char *name, size_t size, int tag, mem_type_t type) {
-	return Mem_CreateSequentialIsland(name, size, tag, type);
 }
 
 MEM_ATTR_HOT void *Mem_IslandAlloc(mem_island_t island, size_t size) {
@@ -123,16 +119,44 @@ MEM_ATTR_HOT void Mem_EraseIsland(mem_island_t island) {
 	/* Physically wipe memory using fast SQ */
 	Mem_ZeroSQ(island->base, island->size);
 
-	/* Kill the 'cache ghosts' so subsequent reads see the zeros */
-	ram_cache_inval(island->base, island->size);
-
 	/* Reset pointer */
 	island->used = 0;
 }
 
 void Mem_DestroyIsland(mem_island_t island) {
-	if (!island) return;
+	if (!island || island->magic != MEM_ISLAND_MAGIC) return;
+
+	RAMCAST_LOCK();
+
+	/* Find previous island in the linked list */
+	struct mem_island_s *prev = NULL;
+	struct mem_island_s *curr = island_head;
+	while (curr && curr != island) {
+		prev = curr;
+		curr = curr->next;
+	}
+	if (!curr) {
+		RAMCAST_UNLOCK();
+		return;
+	}
+
+	/* Unlink from list */
+	if (prev)
+		prev->next = island->next;
+	else
+		island_head = island->next;
+
+	if (island_tail == island)
+		island_tail = prev;
+
+	/* Reclaim sequential memory if this is the last island */
+	size_t header_size = MEM_ALIGN_32(sizeof(struct mem_island_s));
+	size_t total_footprint = header_size + (ISLAND_GUARD_SIZE * 2) + island->size;
+	if ((uint8_t *)island + total_footprint == mem_current_floor)
+		mem_current_floor = (uint8_t *)island;
+
 	island->magic = 0;
+	RAMCAST_UNLOCK();
 }
 
 MEM_ATTR_HOT mem_island_t find_island_by_tag(int tag) {
