@@ -2,11 +2,16 @@
 # Copy to config.mk and edit for your setup.
 # config.mk is gitignored; this file is the documented default.
 
+# Build mode: release or debug
+BUILD := release
+
 # Debug options
-DEBUG := no
 WITH_GUARDS := yes
 WITH_MEM_LOGGING := no
 
 # Build directories
 BUILD_DIR := build
 INC_DIR   := include
+
+# Dependencies
+USE_SH4ZAM := yes  # Set to 'no' to disable SH4ZAM-optimized memcpy/memmove

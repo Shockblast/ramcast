@@ -85,7 +85,13 @@ e_handle_t E_SpawnEntity(e_container_t container) {
 	c->index_to_handle[data_idx] = h_idx;
 
 	    /* 3. Zero out entity data using SQ for speed */
-    Mem_ZeroSQ(c->entity_data + (data_idx * c->entity_size), c->entity_size);
+    uint8_t *entity_ptr = c->entity_data + (data_idx * c->entity_size);
+    Mem_ZeroSQ(entity_ptr, c->entity_size);
+
+#if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
+    /* Pre-allocate cache line for hot entity access */
+    shz_dcache_alloc_line(entity_ptr);
+#endif
 
 	return MAKE_HANDLE(h_idx, gen);
 }

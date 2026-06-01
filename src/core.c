@@ -121,7 +121,9 @@ void *MEM_ATTR_HOT Mem_Copy(void *dest, const void *src, size_t size) {
 
 void *MEM_ATTR_HOT Mem_Move(void *dest, const void *src, size_t size) {
 	if (MEM_UNLIKELY(!dest || !src)) return dest;
-#ifdef WITH_LIBFASTMEM
+#if defined(WITH_SH4ZAM)
+	shz_memmove(dest, src, size);
+#elif defined(WITH_LIBFASTMEM)
 	extern void memmove_fast(void *dest, const void *src, size_t size);
 	memmove_fast(dest, src, size);
 #else

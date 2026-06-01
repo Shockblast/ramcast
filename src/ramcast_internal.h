@@ -10,6 +10,10 @@
 #include <string.h>
 #include <ramcast.h>  /* Public Master Header */
 
+#if defined(WITH_SH4ZAM)
+#  include <sh4zam/shz_mem.h>
+#endif
+
 /* ============================================= */
 /* Forward Declarations & Types                  */
 /* ============================================= */
@@ -137,6 +141,12 @@ static inline int MEM_ATTR_HOT mem_check_guards(const uint32_t *src, size_t coun
 	ram_pref((char *)(uni)->base + (uni)->used)
 
 static inline void MEM_ATTR_HOT mem_set_fast(void *dest, int val, size_t size) {
+#if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
+	if (MEM_LIKELY(val == 0 && !((uintptr_t)dest & 7) && !(size & 7))) {
+		shz_memset8(dest, 0, size);
+		return;
+	}
+#endif
 #ifdef WITH_LIBFASTMEM
 	extern void memset_fast(void *dest, int val, size_t size);
 	memset_fast(dest, val, size);
@@ -150,7 +160,9 @@ static inline void MEM_ATTR_HOT mem_zero_fast(void *dest, size_t size) {
 }
 
 static inline void MEM_ATTR_HOT mem_copy_fast(void *dest, const void *src, size_t size) {
-#ifdef WITH_LIBFASTMEM
+#if defined(WITH_SH4ZAM)
+	shz_memcpy(dest, src, size);
+#elif defined(WITH_LIBFASTMEM)
 	extern void memcpy_fast(void *dest, const void *src, size_t size);
 	memcpy_fast(dest, src, size);
 #else

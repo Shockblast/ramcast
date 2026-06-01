@@ -33,6 +33,9 @@ LIB_DIR   := lib
 BUILD_HW  := $(BUILD_DIR)/hw
 BUILD_PC  := $(BUILD_DIR)/pc
 
+# SH4ZAM dependency
+SH4ZAM_DIR := ../deps/sh4zam
+
 # Test sources — must match tests/*.c (KOS-dependent ones listed but skipped on PC)
 TEST_SRCS := tests/test_ramcast.c \
              tests/test_alignment.c \
@@ -61,6 +64,13 @@ PC_TEST_SRCS := tests/test_ramcast.c \
 LIB_C_OBJS := src/core.o src/island.o src/managed.o src/stats.o src/audit.o src/entity.o src/asset.o
 LIB_ASM_OBJS := src/core_sh4.o
 
+# Build mode
+ifeq ($(BUILD),debug)
+  OPT_CFLAGS := -O0 -g
+else
+  OPT_CFLAGS := -O2
+endif
+
 # HW variant flags
 ifeq ($(USE_SQ),no)
   HW_SQ_FLAG := -URAMCAST_USE_SQ
@@ -68,18 +78,32 @@ else
   HW_SQ_FLAG := -DRAMCAST_USE_SQ
 endif
 
+ifeq ($(USE_SH4ZAM),no)
+  SH4ZAM_FLAG :=
+else
+  SH4ZAM_FLAG := -I$(SH4ZAM_DIR)/include -DWITH_SH4ZAM
+endif
+
 ALL_CFLAGS   := -I$(INC_DIR) $(KOS_CFLAGS) $(CUSTOM_CFLAGS)
-HW_CFLAGS    := $(ALL_CFLAGS) $(HW_SQ_FLAG)
+HW_CFLAGS    := $(ALL_CFLAGS) $(HW_SQ_FLAG) $(SH4ZAM_FLAG) $(OPT_CFLAGS)
 TEST_CFLAGS  := $(HW_CFLAGS)
 ALL_LDFLAGS  := $(KOS_LDFLAGS)
 ALL_LIBS     := $(CUSTOM_LIBS) $(KOS_LIBS)
 
 # PC compilation
-PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_PC -g -O2 -Wall
+PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_PC $(OPT_CFLAGS) -Wall
 PC_LDFLAGS  := -pthread -L$(LIB_DIR) -lramcast_pc
 
+# SH4ZAM assembly object (HW only)
+SH4ZAM_ASM_SRC := $(SH4ZAM_DIR)/source/sh4/shz_mem_sh4.s
+ifeq ($(USE_SH4ZAM),no)
+  SH4ZAM_ASM_OBJ :=
+else
+  SH4ZAM_ASM_OBJ := $(BUILD_HW)/shz_mem_sh4.o
+endif
+
 # Objects
-OBJS_HW    := $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS)) $(addprefix $(BUILD_HW)/,$(LIB_ASM_OBJS))
+OBJS_HW    := $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS)) $(addprefix $(BUILD_HW)/,$(LIB_ASM_OBJS)) $(SH4ZAM_ASM_OBJ)
 OBJS_PC    := $(addprefix $(BUILD_PC)/,$(LIB_C_OBJS))
 TARGET_HW  := $(LIB_DIR)/libramcast.a
 TARGET_PC  := $(LIB_DIR)/libramcast_pc.a
@@ -101,6 +125,12 @@ $(BUILD_HW)/%.o: %.S
 	$(call print_cmd,AS[HW],$<)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(KOS_CC) -c $(HW_CFLAGS) -x assembler-with-cpp -MMD -MP -o $@ $<
+
+# SH4ZAM assembly (plain .s, no CPP)
+$(SH4ZAM_ASM_OBJ): $(SH4ZAM_ASM_SRC)
+	$(call print_cmd,AS[HW],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) -c $(HW_CFLAGS) -o $@ $<
 
 $(TARGET_HW): $(OBJS_HW)
 	$(call print_cmd,AR[HW],$@)

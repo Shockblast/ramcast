@@ -12,12 +12,6 @@
  */
 #define MAX_SINGLE_ALLOC_MB   8      /* Sanity check for massive allocations */
 #ifndef PLATFORM_PC
-/*
- * KOS_HEAP_SAFETY_MARGIN is UNUSED since ramcast now reserves its pool
- * via sbrk() at init. KOS's mm_sbrk can never grow into the pool.
- * Kept for backward compatibility with existing config files.
- */
-#define KOS_HEAP_SAFETY_MARGIN (MEM_KB(64))
 #define STACK_SAFETY_MARGIN    (MEM_MB(1))   /* DEPRECATED: Use Mem_SetStackSafetyMargin() */
 #define RC_CONFIG_DEFAULT_STACK_MARGIN (MEM_MB(1))
 
@@ -27,9 +21,8 @@
 #define RAM_BASE_ADDRESS      0x8c000000
 #define SH4_CACHE_LINE        32
 #else
-#define KOS_HEAP_SAFETY_MARGIN 0
-#define STACK_SAFETY_MARGIN    (32 * 1024)
-#define RC_CONFIG_DEFAULT_STACK_MARGIN (32 * 1024)
+#define STACK_SAFETY_MARGIN (MEM_KB(32))
+#define RC_CONFIG_DEFAULT_STACK_MARGIN (MEM_KB(32))
 #define RAM_BASE_ADDRESS      0
 #define SH4_CACHE_LINE        32
 #endif
