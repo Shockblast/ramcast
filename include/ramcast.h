@@ -17,14 +17,14 @@ void Mem_DumpMap(void);
 void Mem_DumpTag(int tag, size_t min_size);
 void Mem_SetPrintFunc(void (*func)(const char *, ...));
 
-#include "ramcast/config.h"
-#include "ramcast/types.h"
-#include "ramcast/sh4.h"
-#include "ramcast/memory.h"
-#include "ramcast/canary.h"
-#include "ramcast/audit.h"
-#include "ramcast/entity.h"
-#include "ramcast/asset.h"
+#include "config.h"
+#include "types.h"
+#include "sh4.h"
+#include "memory.h"
+#include "canary.h"
+#include "audit.h"
+#include "entity.h"
+#include "asset.h"
 
 /* Configuration */
 void Mem_SetStackSafetyMargin(size_t size);

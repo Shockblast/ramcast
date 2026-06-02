@@ -22,7 +22,7 @@ ramcast - Memory Library Build Tool
 Usage: ./ramcast [command] [options]
 
 Commands:
-  lib              Build DC library (libramcast.a)
+  dc / lib         Build DC library (libramcast.a)
   test             Build DC test binaries
   test-pc          Build and run PC-native tests
   demo-pc          Build and run PC demo
@@ -30,6 +30,7 @@ Commands:
   example          Build DC example (elf/demo.elf)
   all              Build DC library + tests + example, then PC lib
   install          Build all and install as KOS addon
+  uninstall        Remove installed files
   run [file.elf]   Run ELF in Flycast emulator
   clean            Remove all build artifacts
   config           Show current configuration
@@ -41,8 +42,8 @@ Options:
 
 Examples:
   ./ramcast pc                  # Build PC library
+  ./ramcast dc                  # Build DC library
   ./ramcast test-pc --debug     # Build & run PC tests with debug
-  ./ramcast lib                 # Build DC library only
 EOF
 }
 
@@ -51,12 +52,6 @@ run_in_container() {
 }
 
 # --- Tasks ---
-task_lib() {
-	print_header "Building DC library..."
-	run_in_container make ${MAKE_OPTS} libramcast.a
-	run_in_container ls -lh lib/libramcast.a
-}
-
 task_test() {
 	print_header "Building DC test binaries..."
 	run_in_container make ${MAKE_OPTS} test
@@ -67,6 +62,17 @@ task_example() {
 	print_header "Building example..."
 	run_in_container make ${MAKE_OPTS} example
 	print_header "Done! Run with: elf/demo.elf"
+}
+
+task_dc() {
+	print_header "Building DC library..."
+	if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
+		run_in_container make ${MAKE_OPTS} dc
+	else
+		make ${MAKE_OPTS} dc
+	fi
+	print_header "Done!"
+	ls -lh lib/libramcast.a
 }
 
 task_pc() {
@@ -90,15 +96,36 @@ task_demo_pc() {
 
 task_all() {
 	print_header "Building everything..."
-	run_in_container make ${MAKE_OPTS} all
+	if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
+		run_in_container make ${MAKE_OPTS} all
+		run_in_container make ${MAKE_OPTS} install
+	else
+		print_warning "Container '$CONTAINER_NAME' not running — skipping HW build."
+	fi
 	task_pc
 	print_header "Full build complete!"
 }
 
 task_install() {
-	print_header "Installing ramcast..."
-	run_in_container make ${MAKE_OPTS} install
-	print_header "Installation complete!"
+	if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
+		print_header "Installing ramcast..."
+		run_in_container make ${MAKE_OPTS} install
+		print_header "Installation complete!"
+	else
+		print_error "Container '$CONTAINER_NAME' not running."
+		exit 1
+	fi
+}
+
+task_uninstall() {
+	if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
+		print_header "Uninstalling ramcast..."
+		run_in_container make ${MAKE_OPTS} uninstall
+		print_header "Uninstall complete!"
+	else
+		print_error "Container '$CONTAINER_NAME' not running."
+		exit 1
+	fi
 }
 
 task_clean() {
@@ -134,15 +161,16 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$CMD" in
-	lib)     task_lib ;;
+	lib|dc)  task_dc ;;
 	test)    task_test ;;
 	test-pc) task_test_pc ;;
 	example) task_example ;;
 	demo-pc) task_demo_pc ;;
 	pc)      task_pc ;;
 	all)     task_all ;;
-	install) task_install ;;
-	clean)   task_clean ;;
+	install)   task_install ;;
+	uninstall) task_uninstall ;;
+	clean)     task_clean ;;
 	run)     task_run "$RUN_ELF" ;;
 	config)  print_header "See: make config" ;;
 	help|--help|-h) show_help ;;

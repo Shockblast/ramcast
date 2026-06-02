@@ -2,6 +2,9 @@
 # ramcast - Memory Manager Library                       #
 # ------------------------------------------------------ #
 
+# Default target: PC library (no KOS toolchain needed)
+.DEFAULT_GOAL := pc
+
 # Config (user overrides via config.mk, fallback to example)
 -include config.mk
 ifeq ($(origin config.mk),undefined)
@@ -19,12 +22,17 @@ define print_cmd
   @echo "  $(1)	$(2)"
 endef
 
-# KOS toolchain — abort early if missing for non-PC targets
-ifneq ($(filter pc test_pc clean cleanall,$(MAKECMDGOALS)),)
-  SKIP_KOS := 1
-endif
+# KOS toolchain detection
 ifdef KOS_BASE
   include $(KOS_BASE)/Makefile.rules
+  KOS_AVAILABLE := 1
+else
+  ifneq ($(MAKECMDGOALS),)
+    NON_KOS_GOALS := pc test_pc clean cleanall config
+    ifneq ($(filter $(NON_KOS_GOALS),$(MAKECMDGOALS)),$(MAKECMDGOALS))
+      $(warning KOS_BASE not set — HW targets disabled. Use 'make pc' for PC build.)
+    endif
+  endif
 endif
 
 # Directories
@@ -58,8 +66,15 @@ PC_TEST_SRCS := tests/test_ramcast.c \
                 tests/test_assets.c
 
 # Library source files
-LIB_C_OBJS := src/core.o src/island.o src/managed.o src/stats.o src/audit.o src/entity.o src/asset.o
-LIB_ASM_OBJS := src/core_sh4.o
+LIB_C_OBJS := src/core.o \
+				src/island.o \
+				src/managed.o \
+				src/stats.o \
+				src/audit.o \
+				src/entity.o \
+				src/asset.o
+
+LIB_ASM_OBJS := src/sh4/core.o
 
 # Build mode
 ifeq ($(BUILD),debug)
@@ -108,11 +123,16 @@ TARGET_PC  := $(LIB_DIR)/libramcast_pc.a
 # ------------------------------------------------------ #
 # Default                                                 #
 # ------------------------------------------------------ #
+ifeq ($(KOS_AVAILABLE),1)
 all: $(TARGET_HW) test example
+else
+all: pc
+endif
 
 # ------------------------------------------------------ #
 # HW (Dreamcast) — C rules                               #
 # ------------------------------------------------------ #
+ifdef KOS_AVAILABLE
 $(BUILD_HW)/%.o: %.c
 	$(call print_cmd,CC[HW],$<)
 	$(Q)mkdir -p $(dir $@)
@@ -135,6 +155,7 @@ $(TARGET_HW): $(OBJS_HW)
 	$(Q)$(KOS_AR) rcs $@ $^
 	$(call print_cmd,STRIP,$@)
 	$(Q)$(KOS_STRIP) -g $@
+endif
 
 # ------------------------------------------------------ #
 # PC — C rules (no ASM, gcc)                             #
@@ -151,9 +172,14 @@ $(TARGET_PC): $(OBJS_PC)
 
 pc: $(TARGET_PC)
 
+ifdef KOS_AVAILABLE
+dc: $(TARGET_HW)
+endif
+
 # ------------------------------------------------------ #
 # DC Tests & Demo                                         #
 # ------------------------------------------------------ #
+ifdef KOS_AVAILABLE
 TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/%.elf,$(TEST_SRCS))
 TARGET_EXAMPLE := $(BIN_DIR)/demo.elf
 
@@ -180,6 +206,7 @@ $(BUILD_DIR)/examples/%.o: examples/%.c
 	$(call print_cmd,CC[EX],$<)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(KOS_CC) -c $(ALL_CFLAGS) -MMD -MP -o $@ $<
+endif
 
 # ------------------------------------------------------ #
 # PC Tests                                                #
@@ -223,26 +250,33 @@ $(DEMO_PC): examples/demo.c $(TARGET_PC)
 # ------------------------------------------------------ #
 # Install / Uninstall                                     #
 # ------------------------------------------------------ #
+ifdef KOS_AVAILABLE
+
 KOS_ADDONS_DIR ?= $(KOS_BASE)/addons
 
-install: $(TARGET_HW) $(TARGET_PC)
+install: $(TARGET_HW)
 	@echo "====> Installing to $(KOS_ADDONS_DIR)..."
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/dreamcast
-	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/pc
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include/ramcast
 	$(Q)cp $(TARGET_HW) $(KOS_ADDONS_DIR)/lib/dreamcast/
-	$(Q)[ -f $(TARGET_PC) ] && cp $(TARGET_PC) $(KOS_ADDONS_DIR)/lib/pc/ || true
-	$(Q)cp $(INC_DIR)/ramcast.h $(KOS_ADDONS_DIR)/include/
-	$(Q)cp $(INC_DIR)/ramcast/*.h $(KOS_ADDONS_DIR)/include/ramcast/
+	$(Q)cp $(INC_DIR)/*.h $(KOS_ADDONS_DIR)/include/ramcast/
 	@echo "Installed ramcast in $(KOS_ADDONS_DIR)!"
 
 uninstall:
 	@echo "====> Uninstalling ramcast..."
 	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast*.a
-	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/pc/libramcast*.a
-	$(Q)rm -f $(KOS_ADDONS_DIR)/include/ramcast.h
 	$(Q)rm -rf $(KOS_ADDONS_DIR)/include/ramcast
 	@echo "Uninstalled."
+
+else
+
+install:
+	@echo "KOS toolchain not available. Install only works inside the KOS container."
+
+uninstall:
+	@echo "KOS toolchain not available. Uninstall only works inside the KOS container."
+
+endif
 
 # ------------------------------------------------------ #
 # Utility                                                 #

@@ -146,7 +146,7 @@ void *MEM_ATTR_HOT Mem_Move(void *dest, const void *src, size_t size) {
 
 /*
  * Pure-assembly SQ flush — immune to GCC SH-4 literal pool misplacement bug.
- * Defined in src/core_sh4.S.
+ * Defined in src/sh4/core.S.
  */
 #ifndef PLATFORM_PC
 extern void ram_sq_flush_real(const void *addr);
@@ -455,7 +455,7 @@ void Mem_Upload8to16(
 		uint32_t line_dest = dest_addr_base + (y * dest_stride * 2); /* Correct stride! */
 
 		/* Process 16 pixels per inner loop (32 bytes = 1 SQ flush)
-		 * Uses ram_sq_flush_real() (pure assembly from core_sh4.S) which is
+		 * Uses ram_sq_flush_real() (pure assembly from src/sh4/core.S) which is
 		 * immune to the GCC SH-4 literal pool misplacement bug.
 		 * Also uses decrementing while() for defense-in-depth — backward-only
 		 * branches prevent the compiler from placing literals in fall-through.

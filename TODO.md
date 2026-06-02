@@ -9,4 +9,4 @@
 - [ ] **DMA bulk copy/zero** — SH-4 DMAC for memory-to-memory; marginal gain over SQ (~800 MB/s already), only useful if CPU needs to overlap work. Not worth it for an allocator.
 - [ ] **Loading optimizations** (GTA 3 DC, Quake 2, etc.) — bottleneck is always GD-ROM read speed (~1.5 MB/s), not RAM copy. DMA doesn't help. Real leverage: compression (PVRTC/DXT1), better disc layout, predictive prefetch via KOS threads.
 - [ ] **Write-back / purge for DMA reads** — `ram_cache_wback` / `ram_cache_wback_inval` already implemented in `sh4.h`; memory in place if someone adds DMA later.
-- [ ] **SH-4 SQ errata completeness** — currently 3 NOPs after `pref` in `core_sh4.S`; verify against latest SH-4 errata document for any additional corner cases.
+- [ ] **SH-4 SQ errata completeness** — currently 3 NOPs after `pref` in `src/sh4/core.S`; verify against latest SH-4 errata document for any additional corner cases.

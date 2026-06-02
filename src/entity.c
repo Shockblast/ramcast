@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <ramcast.h>
-#include <ramcast/entity.h>
+#include <entity.h>
 #include "ramcast_internal.h"
 
 /* 

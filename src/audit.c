@@ -2,7 +2,7 @@
 #include <arch/arch.h>
 #endif
 #include <ramcast.h>
-#include <ramcast/audit.h>
+#include <audit.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>

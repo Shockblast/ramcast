@@ -49,7 +49,7 @@ static MEM_ATTR_INLINE void ram_pref(const void *addr) {
  * Flush a Store Queue to memory.
  * addr must be the destination address in RAM.
  *
- * NOTE: For internal loop usage, prefer ram_sq_flush_real() from core_sh4.S
+ * NOTE: For internal loop usage, prefer ram_sq_flush_real() from src/sh4/core.S
  * to avoid the GCC SH-4 literal pool misplacement bug.
  */
 #ifndef PLATFORM_PC
