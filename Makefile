@@ -33,9 +33,6 @@ LIB_DIR   := lib
 BUILD_HW  := $(BUILD_DIR)/hw
 BUILD_PC  := $(BUILD_DIR)/pc
 
-# SH4ZAM dependency
-SH4ZAM_DIR := ../deps/sh4zam
-
 # Test sources — must match tests/*.c (KOS-dependent ones listed but skipped on PC)
 TEST_SRCS := tests/test_ramcast.c \
              tests/test_alignment.c \
@@ -81,7 +78,7 @@ endif
 ifeq ($(USE_SH4ZAM),no)
   SH4ZAM_FLAG :=
 else
-  SH4ZAM_FLAG := -I$(SH4ZAM_DIR)/include -DWITH_SH4ZAM
+  SH4ZAM_FLAG := -DWITH_SH4ZAM
 endif
 
 ALL_CFLAGS   := -I$(INC_DIR) $(KOS_CFLAGS) $(CUSTOM_CFLAGS)
@@ -95,7 +92,7 @@ PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_PC $(OPT_CFLAGS) -Wall
 PC_LDFLAGS  := -pthread -L$(LIB_DIR) -lramcast_pc
 
 # SH4ZAM assembly object (HW only)
-SH4ZAM_ASM_SRC := $(SH4ZAM_DIR)/source/sh4/shz_mem_sh4.s
+SH4ZAM_ASM_SRC := $(KOS_PORTS)/sh4zam/dist/sh4zam-1.0.0/source/sh4/shz_mem_sh4.s
 ifeq ($(USE_SH4ZAM),no)
   SH4ZAM_ASM_OBJ :=
 else

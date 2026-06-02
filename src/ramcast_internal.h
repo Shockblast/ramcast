@@ -85,6 +85,7 @@ extern uint8_t *mem_current_floor;
 extern struct mem_island_s *island_head;
 extern struct mem_island_s *island_tail;
 extern mem_block_t *fast_head;
+extern uint8_t *managed_heap_end;  /* End of the managed heap region (System island) */
 extern int in_mem_check;
 extern size_t ramcast_stack_margin;
 

@@ -125,17 +125,17 @@ MEM_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size) {
 
 	mem_block_t *block = (mem_block_t *)((uint8_t *)ptr - sizeof(mem_block_t));
 	if (block->magic != MEM_BLOCK_MAGIC) {
-		/* Might be an island allocation — try same-island fallback */
+		/* Not a managed heap block. Island bump allocators don't support
+		 * individual realloc — the caller must allocate from the managed
+		 * heap if realloc is needed. Log and return NULL; the old pointer
+		 * remains valid for reading until the island is cleared. */
 		struct mem_island_s *isl = island_head;
 		while (isl) {
 			if ((uint8_t *)ptr >= isl->base && (uint8_t *)ptr < isl->base + isl->used) {
-				void *new_ptr = Mem_IslandAlloc(isl, size);
-				if (!new_ptr) return NULL;
-				size_t copy_size = size;
-				size_t avail = (isl->base + isl->used) - (uint8_t *)ptr;
-				if (copy_size > avail) copy_size = avail;
-				Mem_Copy(new_ptr, ptr, copy_size);
-				return new_ptr;
+				RAMCAST_LOG("Mem_Realloc: Island pointer %p (island '%s') cannot be "
+				           "reallocated. Use managed heap for resizable allocations.\n",
+				           ptr, isl->name);
+				return NULL;
 			}
 			isl = isl->next;
 		}
@@ -167,9 +167,10 @@ MEM_ATTR_MALLOC char *Mem_StrDup(const char *str) {
 bool mem_free_locked(void *ptr) {
 	/* Sanity check: is this even in the managed heap? */
 	/* (Island allocations are NOT freed via Mem_Free) */
-	if ((uint8_t *)ptr < (uint8_t *)fast_head || (uint8_t *)ptr >= (uint8_t *)fast_head + mem_pool_total) {
+	if (MEM_UNLIKELY(!fast_head || !managed_heap_end)) return false;
+	if ((uint8_t *)ptr < (uint8_t *)fast_head || (uint8_t *)ptr >= managed_heap_end) {
 		RAMCAST_LOG("Mem_Free: Pointer %p is OUTSIDE managed heap [%p - %p]\n", 
-		            ptr, fast_head, (uint8_t *)fast_head + mem_pool_total);
+		            ptr, fast_head, (void *)managed_heap_end);
 		return false;
 	}
 
@@ -223,6 +224,19 @@ void MEM_ATTR_HOT Mem_Free(void *ptr) {
 	MANAGED_LOCK();
 	mem_free_locked(ptr);
 	MANAGED_UNLOCK();
+}
+
+size_t Mem_BlockSize(void *ptr) {
+	if (!ptr) return 0;
+
+	/* Managed heap blocks have size in the header */
+	mem_block_t *block = (mem_block_t *)((uint8_t *)ptr - sizeof(mem_block_t));
+	if (block->magic == MEM_BLOCK_MAGIC && !block->free) {
+		return block->size;
+	}
+
+	/* Island pointers: unknown size (bump allocator stores no per-block metadata) */
+	return 0;
 }
 
 void Mem_FreeTag(int tag) {

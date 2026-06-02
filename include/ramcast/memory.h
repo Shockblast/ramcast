@@ -25,6 +25,9 @@ MEM_ATTR_MALLOC void *Mem_Calloc(size_t n, size_t size);
 /* Realloc - Replaces realloc */
 MEM_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size);
 
+/* Block Size - Returns the usable size of an allocation, or 0 if unknown */
+size_t Mem_BlockSize(void *ptr);
+
 /* String Duplication - Replaces strdup */
 MEM_ATTR_MALLOC char *Mem_StrDup(const char *str);
 

@@ -12,6 +12,7 @@ uint8_t *mem_current_floor = NULL;
 struct mem_island_s *island_head = NULL;
 struct mem_island_s *island_tail = NULL;
 mem_block_t *fast_head = NULL;
+uint8_t *managed_heap_end = NULL;
 int in_mem_check = 0;
 void (*ramcast_print_func)(const char *, ...) = NULL;
 
@@ -59,9 +60,19 @@ MEM_ATTR_COLD void Mem_Init(size_t initial_size) {
 	island_tail = NULL;
 
 #ifndef PLATFORM_PC
-	/* Initialize Store Queues: Map both SQ0 and SQ1 to Main RAM Area */
-	SH4_QACR0 = SH4_QACR_AREA_RAM; 
-	SH4_QACR1 = SH4_QACR_AREA_RAM;
+	/* Do NOT touch QACR0/QACR1 here — Mem_Init does not use Store Queues.
+	 *
+	 * Every SQ operation in ramcast (ZeroSQ, CopySQ, CopyVRAM, Set32,
+	 * Upload8to16) saves/restores QACR individually, so there is no need
+	 * to set a "default" mapping at init time.
+	 *
+	 * Per SH-4 manual section 4.6:
+	 *   - QACR initial value is UNDEFINED after power-on/reset
+	 *   - QACR cannot be accessed while SQ functions are stopped (MSTP6)
+	 *   - Bits [31:5] and [1:0] are reserved (must write 0, read as 0)
+	 *
+	 * Writing QACR here would serve no purpose and could clobber a
+	 * configuration set by KOS boot code. Leave them alone. */
 #endif
 
 	RAMCAST_LOG("[RAMCAST] Initializing heap (%u MB)... Canary: %s\n", 
@@ -95,6 +106,7 @@ MEM_ATTR_COLD void Mem_InitManagedHeap(size_t size) {
 		
 		/* Initialize the 'fast_head' managed heap within this island */
 		fast_head = (mem_block_t *)sys->base;
+		managed_heap_end = (uint8_t *)fast_head + sys->size;
 		memset(fast_head, 0, sizeof(mem_block_t));
 		fast_head->size = sys->size - sizeof(mem_block_t);
 		fast_head->free = 1;

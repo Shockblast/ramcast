@@ -164,5 +164,8 @@ void Asset_Purge(int tag) {
 		}
 	}
 
-	Mem_EraseTag(tag);
+	/* Free any remaining managed heap / island blocks with this tag.
+	 * Use Mem_FreeTag (not EraseTag) — we only need deallocation,
+	 * not a security wipe. */
+	Mem_FreeTag(tag);
 }
