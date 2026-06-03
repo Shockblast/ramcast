@@ -254,7 +254,7 @@ ifdef KOS_AVAILABLE
 
 KOS_ADDONS_DIR ?= $(KOS_BASE)/addons
 
-install: $(TARGET_HW)
+install_dc: $(TARGET_HW)
 	@echo "====> Installing to $(KOS_ADDONS_DIR)..."
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/dreamcast
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include/ramcast
@@ -262,21 +262,46 @@ install: $(TARGET_HW)
 	$(Q)cp $(INC_DIR)/*.h $(KOS_ADDONS_DIR)/include/ramcast/
 	@echo "Installed ramcast in $(KOS_ADDONS_DIR)!"
 
-uninstall:
-	@echo "====> Uninstalling ramcast..."
+uninstall_dc:
+	@echo "====> Uninstalling ramcast from KOS..."
 	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast*.a
 	$(Q)rm -rf $(KOS_ADDONS_DIR)/include/ramcast
 	@echo "Uninstalled."
 
 else
 
-install:
+install_dc:
 	@echo "KOS toolchain not available. Install only works inside the KOS container."
 
-uninstall:
+uninstall_dc:
 	@echo "KOS toolchain not available. Uninstall only works inside the KOS container."
 
 endif
+
+# PC system-wide installation (inside container)
+INSTALL_PC_LIB_DIR ?= /usr/local/lib
+INSTALL_PC_INC_DIR ?= /usr/local/include
+
+install_pc: $(TARGET_PC)
+	@echo "====> Installing PC library to $(INSTALL_PC_LIB_DIR)..."
+	$(Q)mkdir -p $(INSTALL_PC_LIB_DIR) $(INSTALL_PC_INC_DIR)/ramcast
+	$(Q)cp $(TARGET_PC) $(INSTALL_PC_LIB_DIR)/libramcast.a
+	$(Q)cp $(INC_DIR)/*.h $(INSTALL_PC_INC_DIR)/ramcast/
+	@echo "Installed ramcast PC library in $(INSTALL_PC_LIB_DIR)!"
+
+uninstall_pc:
+	@echo "====> Uninstalling ramcast PC library..."
+	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast*.a
+	$(Q)rm -rf $(INSTALL_PC_INC_DIR)/ramcast
+	@echo "Uninstalled."
+
+install_all: install_dc install_pc
+
+uninstall_all: uninstall_dc uninstall_pc
+
+install: install_all
+
+uninstall: uninstall_all
 
 # ------------------------------------------------------ #
 # Utility                                                 #
@@ -302,4 +327,4 @@ cleanall: clean
 -include $(BUILD_DIR)/*.d
 -include $(BUILD_DIR)/**/*.d
 
-.PHONY: all pc test test_pc example demo_pc install uninstall config clean cleanall
+.PHONY: all pc test test_pc example demo_pc install install_dc install_pc install_all uninstall uninstall_dc uninstall_pc uninstall_all config clean cleanall

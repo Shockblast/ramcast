@@ -29,8 +29,12 @@ Commands:
   pc               Build PC library (libramcast_pc.a)
   example          Build DC example (elf/demo.elf)
   all              Build DC library + tests + example, then PC lib
-  install          Build all and install as KOS addon
-  uninstall        Remove installed files
+  install          Build all and install (DC + PC) in container
+  install-dc       Build and install DC library in KOS addons
+  install-pc       Install PC library system-wide (/usr/local)
+  uninstall        Remove all installed files (DC + PC)
+  uninstall-dc     Remove DC library from KOS addons
+  uninstall-pc     Remove PC library from /usr/local
   run [file.elf]   Run ELF in Flycast emulator
   clean            Remove all build artifacts
   config           Show current configuration
@@ -101,14 +105,14 @@ task_all() {
 		run_in_container make ${MAKE_OPTS} install
 	else
 		print_warning "Container '$CONTAINER_NAME' not running — skipping HW build."
+		task_pc
 	fi
-	task_pc
 	print_header "Full build complete!"
 }
 
 task_install() {
 	if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
-		print_header "Installing ramcast..."
+		print_header "Installing ramcast (DC + PC)..."
 		run_in_container make ${MAKE_OPTS} install
 		print_header "Installation complete!"
 	else
@@ -117,11 +121,55 @@ task_install() {
 	fi
 }
 
+task_install_dc() {
+	if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
+		print_header "Installing DC library in KOS addons..."
+		run_in_container make ${MAKE_OPTS} install_dc
+		print_header "DC installation complete!"
+	else
+		print_error "Container '$CONTAINER_NAME' not running."
+		exit 1
+	fi
+}
+
+task_install_pc() {
+	if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
+		print_header "Installing PC library system-wide..."
+		run_in_container make ${MAKE_OPTS} install_pc
+		print_header "PC installation complete!"
+	else
+		print_error "Container '$CONTAINER_NAME' not running."
+		exit 1
+	fi
+}
+
 task_uninstall() {
 	if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
-		print_header "Uninstalling ramcast..."
+		print_header "Uninstalling ramcast (DC + PC)..."
 		run_in_container make ${MAKE_OPTS} uninstall
 		print_header "Uninstall complete!"
+	else
+		print_error "Container '$CONTAINER_NAME' not running."
+		exit 1
+	fi
+}
+
+task_uninstall_dc() {
+	if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
+		print_header "Uninstalling DC library from KOS addons..."
+		run_in_container make ${MAKE_OPTS} uninstall_dc
+		print_header "DC uninstall complete!"
+	else
+		print_error "Container '$CONTAINER_NAME' not running."
+		exit 1
+	fi
+}
+
+task_uninstall_pc() {
+	if podman ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"; then
+		print_header "Uninstalling PC library from system..."
+		run_in_container make ${MAKE_OPTS} uninstall_pc
+		print_header "PC uninstall complete!"
 	else
 		print_error "Container '$CONTAINER_NAME' not running."
 		exit 1
@@ -168,8 +216,12 @@ case "$CMD" in
 	demo-pc) task_demo_pc ;;
 	pc)      task_pc ;;
 	all)     task_all ;;
-	install)   task_install ;;
-	uninstall) task_uninstall ;;
+	install)      task_install ;;
+	install-dc)   task_install_dc ;;
+	install-pc)   task_install_pc ;;
+	uninstall)    task_uninstall ;;
+	uninstall-dc) task_uninstall_dc ;;
+	uninstall-pc) task_uninstall_pc ;;
 	clean)     task_clean ;;
 	run)     task_run "$RUN_ELF" ;;
 	config)  print_header "See: make config" ;;
