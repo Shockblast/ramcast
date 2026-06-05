@@ -148,6 +148,9 @@ MEM_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size) {
 	if (!new_ptr) return NULL;
 
 	Mem_Copy(new_ptr, ptr, block->size);
+	if (size > block->size) {
+		Mem_Zero((uint8_t *)new_ptr + block->size, size - block->size);
+	}
 	Mem_Free(ptr);
 	return new_ptr;
 }
