@@ -1,11 +1,11 @@
 #include <stdio.h>
 #include <string.h>
-#include <ramcast.h>
+#include <ramcast/ramcast.h>
 #include <arch/timer.h>
 
 /* Use non-standard KOS includes for timer precision if needed, but arch/timer is fine */
 
-#define CHUNK_SIZE (MEM_MB(2))
+#define CHUNK_SIZE (RAMCAST_MB(2))
 #define ITERATIONS 50
 
 /* Modern ANSI Colors */
@@ -44,8 +44,8 @@ void run_benchmark() {
 		return;
 	}
 
-	printf(C_CYAN "Benchmark Config: %d MB Buffer | %d Iterations\n", (int)(CHUNK_SIZE/MEM_MB(1)), ITERATIONS);
-	printf("Total Throughput Test: %d MB processed\n\n" C_RESET, (int)((CHUNK_SIZE * ITERATIONS)/MEM_MB(1)));
+	printf(C_CYAN "Benchmark Config: %d MB Buffer | %d Iterations\n", (int)(CHUNK_SIZE/RAMCAST_MB(1)), ITERATIONS);
+	printf("Total Throughput Test: %d MB processed\n\n" C_RESET, (int)((CHUNK_SIZE * ITERATIONS)/RAMCAST_MB(1)));
 
 	/* --- TEST 1: Standard memset --- */
 	uint64_t start = timer_ns_gettime64();
@@ -53,7 +53,7 @@ void run_benchmark() {
 		memset(buffer, 0, CHUNK_SIZE);
 	}
 	uint64_t t_std = timer_ns_gettime64() - start;
-	double mb_sec_std = ((double)(CHUNK_SIZE * ITERATIONS) / (double)MEM_MB(1)) / ((double)t_std / 1000000000.0);
+	double mb_sec_std = ((double)(CHUNK_SIZE * ITERATIONS) / (double)RAMCAST_MB(1)) / ((double)t_std / 1000000000.0);
 
 	/* --- TEST 2: Hardware SQ (Mem_ZeroSQ) --- */
 	start = timer_ns_gettime64();
@@ -61,7 +61,7 @@ void run_benchmark() {
 		Mem_ZeroSQ(buffer, CHUNK_SIZE);
 	}
 	uint64_t t_sq = timer_ns_gettime64() - start;
-	double mb_sec_sq = ((double)(CHUNK_SIZE * ITERATIONS) / (double)MEM_MB(1)) / ((double)t_sq / 1000000000.0);
+	double mb_sec_sq = ((double)(CHUNK_SIZE * ITERATIONS) / (double)RAMCAST_MB(1)) / ((double)t_sq / 1000000000.0);
 
 
 	/* --- REPORT --- */
@@ -88,7 +88,7 @@ void run_benchmark() {
 		memcpy(buffer, src_buf, CHUNK_SIZE);
 	}
 	uint64_t t_cpy_std = timer_ns_gettime64() - start;
-	double mb_sec_cpy_std = ((double)(CHUNK_SIZE * ITERATIONS) / (double)MEM_MB(1)) / ((double)t_cpy_std / 1000000000.0);
+	double mb_sec_cpy_std = ((double)(CHUNK_SIZE * ITERATIONS) / (double)RAMCAST_MB(1)) / ((double)t_cpy_std / 1000000000.0);
 
 	/* --- TEST 4: Hardware copy SQ (Mem_CopySQ) --- */
 	start = timer_ns_gettime64();
@@ -96,7 +96,7 @@ void run_benchmark() {
 		Mem_CopySQ(buffer, src_buf, CHUNK_SIZE);
 	}
 	uint64_t t_cpy_sq = timer_ns_gettime64() - start;
-	double mb_sec_cpy_sq = ((double)(CHUNK_SIZE * ITERATIONS) / (double)MEM_MB(1)) / ((double)t_cpy_sq / 1000000000.0);
+	double mb_sec_cpy_sq = ((double)(CHUNK_SIZE * ITERATIONS) / (double)RAMCAST_MB(1)) / ((double)t_cpy_sq / 1000000000.0);
 
 	printf(C_BOLD "Standard memcpy (CPU Cache):" C_RESET "\n");
 	print_bar(mb_sec_cpy_std, mb_sec_cpy_sq * 1.2 > mb_sec_cpy_std * 1.2 ? mb_sec_cpy_sq * 1.2 : mb_sec_cpy_std * 1.2, C_YELLOW);

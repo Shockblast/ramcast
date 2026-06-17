@@ -4,7 +4,7 @@
 #define RAMCAST_CACHE_LINE 32
 #define RAMCAST_RAM_BASE   0x8c000000
 
-#define RAMCAST_ALIGN_32(x) (((x) + (RAMCAST_CACHE_LINE - 1)) & ~(RAMCAST_CACHE_LINE - 1))
+#define RAMCAST_ALIGN_32(x) (((x) + 31) & ~31)
 
 #define RAMCAST_ISLAND_ALIGN     32
 #define RAMCAST_ALLOC_ALIGN      8

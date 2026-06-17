@@ -1,8 +1,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include <string.h>
-#include <ramcast.h>
-#include "../src/ramcast_internal.h"
+#include <ramcast/ramcast.h>
 
 void test_initialization() {
 	printf("Testing Initialization...\n");
@@ -59,7 +58,7 @@ void test_guards() {
 	assert(Mem_CheckGuards(island) == 1);
 	
 	/* Manual corruption of start guard (middle of the guard zone) */
-	uint32_t *guard = (uint32_t *)((uint8_t *)island->base - (ISLAND_GUARD_SIZE / 2));
+	uint32_t *guard = (uint32_t *)((uint8_t *)island->base - (RAMCAST_ISLAND_GUARD_SIZE / 2));
 	uint32_t old_val = *guard;
 	*guard = 0xAAAAAAAA;
 	
@@ -75,7 +74,7 @@ int main() {
 	printf("========== ramcast Unit Tests ==========\n");
 	
 	Mem_Init(0);
-	Mem_InitManagedHeap(MEM_MB(1));
+	Mem_InitManagedHeap(RAMCAST_MB(1));
 	
 	test_initialization();
 	test_islands();

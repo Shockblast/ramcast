@@ -15,13 +15,15 @@
 #include "internal/config.h"
 #include "internal/canary.h"
 #include "internal/audit.h"
-#include "memory.h"
-#include "entity.h"
-#include "asset.h"
 
 #if defined(PLATFORM_DREAMCAST)
 #  include "dreamcast/internal/sh4.h"
 #endif
+
+#include "internal/types.h"
+#include "memory.h"
+#include "entity.h"
+#include "asset.h"
 
 #if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
 #  include <sh4zam/shz_mem.h>
@@ -35,10 +37,10 @@
 #define RAMCAST_ERROR(level, ...) do { RAMCAST_LOG(__VA_ARGS__); if (level == 1) abort(); } while(0)
 #endif
 
-void ramcast_Stats(void);
-void ramcast_DumpMap(void);
-void ramcast_DumpTag(int tag, size_t min_size);
-void ramcast_SetPrintFunc(void (*func)(const char *, ...));
-void ramcast_SetStackSafetyMargin(size_t size);
+void Mem_Stats(void);
+void Mem_DumpMap(void);
+void Mem_DumpTag(int tag, size_t min_size);
+void Mem_SetPrintFunc(void (*func)(const char *, ...));
+void Mem_SetStackSafetyMargin(size_t size);
 
 #endif /* RAMCAST_MASTER_H */

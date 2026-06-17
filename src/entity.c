@@ -1,8 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-#include <ramcast.h>
-#include <entity.h>
-#include "ramcast_internal.h"
+#include <ramcast/ramcast.h>
 
 /* 
  * Entity Container Internal Structure
@@ -20,7 +18,7 @@ typedef struct e_container_s {
 	uint32_t capacity;         /* Max capacity */
 	size_t entity_size;        /* Bytes per entity */
 	
-	mem_island_t island;       /* Underlying memory island */
+	ramcast_island_t island;       /* Underlying memory island */
 } e_container_struct_t;
 
 #define HANDLE_INDEX(h) ((h) >> ENTITY_HANDLE_SHIFT)
@@ -31,13 +29,13 @@ e_container_t E_ContainerInit(const e_config_t *config) {
 	if (!config || config->max_entities == 0 || config->entity_size == 0) return NULL;
 
 	/* Calculate total memory needed */
-	size_t data_size = config->max_entities * MEM_ALIGN_32(config->entity_size);
+	size_t data_size = config->max_entities * RAMCAST_ALIGN_32(config->entity_size);
 	size_t lookup_size = config->max_entities * sizeof(uint32_t) * ENTITY_LOOKUP_TABLE_COUNT;
 	size_t gen_size = config->max_entities * sizeof(uint16_t);
 	size_t total_mem = data_size + lookup_size + gen_size + sizeof(e_container_struct_t) + ENTITY_ISLAND_PADDING;
 
 	/* Create island for this container */
-	mem_island_t island = Mem_CreateIsland(config->name ? config->name : "Entities", total_mem, config->tag, config->type);
+	ramcast_island_t island = Mem_CreateIsland(config->name ? config->name : "Entities", total_mem, config->tag, config->type);
 	if (!island) return NULL;
 
 	/* Allocate container structure from the island */
@@ -47,7 +45,7 @@ e_container_t E_ContainerInit(const e_config_t *config) {
 	memset(c, 0, sizeof(e_container_struct_t));
 	c->island = island;
 	c->capacity = config->max_entities;
-	c->entity_size = MEM_ALIGN_32(config->entity_size);
+	c->entity_size = RAMCAST_ALIGN_32(config->entity_size);
 	
 	/* Segment the island memory */
 	c->entity_data = (uint8_t *)Mem_IslandAlloc(island, data_size);
@@ -66,14 +64,14 @@ e_container_t E_ContainerInit(const e_config_t *config) {
 	c->count = 0;
 
 	RAMCAST_LOG("ramcast: Entity Container '%s' init. Capacity: %u, Mem: %s\n", 
-				config->name, (unsigned int)c->capacity, mem_format_size(total_mem));
+				config->name, (unsigned int)c->capacity, ramcast_format_size(total_mem));
 
 	return (e_container_t)c;
 }
 
 e_handle_t E_SpawnEntity(e_container_t container) {
 	e_container_struct_t *c = (e_container_struct_t *)container;
-	if (MEM_UNLIKELY(!c || c->count >= c->capacity || c->free_stack_top == 0)) return ENTITY_INVALID_HANDLE;
+	if (RAMCAST_UNLIKELY(!c || c->count >= c->capacity || c->free_stack_top == 0)) return ENTITY_INVALID_HANDLE;
 
 	/* 1. Get a handle slot */
 	uint32_t h_idx = c->free_handles[--c->free_stack_top];
@@ -98,13 +96,13 @@ e_handle_t E_SpawnEntity(e_container_t container) {
 
 void E_FreeEntity(e_container_t container, e_handle_t handle) {
 	e_container_struct_t *c = (e_container_struct_t *)container;
-	if (MEM_UNLIKELY(!c || handle == ENTITY_INVALID_HANDLE)) return;
+	if (RAMCAST_UNLIKELY(!c || handle == ENTITY_INVALID_HANDLE)) return;
 
 	uint32_t h_idx = HANDLE_INDEX(handle);
 	uint16_t gen = HANDLE_GEN(handle);
 
 	/* Validate handle */
-	if (MEM_UNLIKELY(h_idx >= c->capacity || c->generations[h_idx] != gen)) return;
+	if (RAMCAST_UNLIKELY(h_idx >= c->capacity || c->generations[h_idx] != gen)) return;
 	uint32_t data_idx_to_remove = c->handle_to_index[h_idx];
 	if (data_idx_to_remove == ENTITY_INVALID_INDEX) return;
 
@@ -136,15 +134,15 @@ void E_FreeEntity(e_container_t container, e_handle_t handle) {
 
 void *E_HandleToPtr(e_container_t container, e_handle_t handle) {
 	e_container_struct_t *c = (e_container_struct_t *)container;
-	if (MEM_UNLIKELY(!c || handle == ENTITY_INVALID_HANDLE)) return NULL;
+	if (RAMCAST_UNLIKELY(!c || handle == ENTITY_INVALID_HANDLE)) return NULL;
 
 	uint32_t h_idx = HANDLE_INDEX(handle);
 	uint16_t gen = HANDLE_GEN(handle);
 
 	/* O(1) Validation & Resolution */
-	if (MEM_LIKELY(h_idx < c->capacity && c->generations[h_idx] == gen)) {
+	if (RAMCAST_LIKELY(h_idx < c->capacity && c->generations[h_idx] == gen)) {
 		uint32_t data_idx = c->handle_to_index[h_idx];
-		if (MEM_LIKELY(data_idx != ENTITY_INVALID_INDEX)) {
+		if (RAMCAST_LIKELY(data_idx != ENTITY_INVALID_INDEX)) {
 			return c->entity_data + (data_idx * c->entity_size);
 		}
 	}
@@ -158,7 +156,7 @@ uint32_t E_GetCount(e_container_t container) {
 
 void E_ForEach(e_container_t container, void (*callback)(void *entity)) {
 	e_container_struct_t *c = (e_container_struct_t *)container;
-	if (MEM_UNLIKELY(!c || !callback || c->count == 0)) return;
+	if (RAMCAST_UNLIKELY(!c || !callback || c->count == 0)) return;
 
 	uint8_t *ptr = c->entity_data;
 	uint32_t count = c->count;

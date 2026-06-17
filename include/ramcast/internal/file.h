@@ -5,9 +5,9 @@
 #include <stdint.h>
 
 #if defined(PLATFORM_DREAMCAST)
-#  include "dreamcast/internal/file.h"
+#  include "../dreamcast/internal/file.h"
 #elif defined(PLATFORM_LINUX)
-#  include "linux/internal/file.h"
+#  include "../linux/internal/file.h"
 #else
 #  error "RAMCAST: Unknown platform"
 #endif

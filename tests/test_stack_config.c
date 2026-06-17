@@ -1,17 +1,16 @@
 #include <stdio.h>
 #include <assert.h>
-#include <ramcast.h>
-#include "../src/ramcast_internal.h"
+#include <ramcast/ramcast.h>
 
 int main() {
 	printf("========== ramcast Stack Config Test ==========\n");
 
 	/* Verify Default */
-	assert(ramcast_stack_margin == RC_CONFIG_DEFAULT_STACK_MARGIN);
+	assert(ramcast_stack_margin == RAMCAST_DEFAULT_STACK_MARGIN);
 	printf("Default margin: %zu bytes (OK)\n", ramcast_stack_margin);
 
 	/* Set Custom Margin (256KB) */
-	size_t custom_margin = MEM_KB(256);
+	size_t custom_margin = RAMCAST_KB(256);
 	Mem_SetStackSafetyMargin(custom_margin);
 	
 	assert(ramcast_stack_margin == custom_margin);

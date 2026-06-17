@@ -4,9 +4,9 @@
 #include <stdint.h>
 
 #if defined(PLATFORM_DREAMCAST)
-#  include "dreamcast/internal/time.h"
+#  include "../dreamcast/internal/time.h"
 #elif defined(PLATFORM_LINUX)
-#  include "linux/internal/time.h"
+#  include "../linux/internal/time.h"
 #else
 #  error "RAMCAST: Unknown platform"
 #endif

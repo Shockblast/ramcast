@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-#include <ramcast.h>
+#include <ramcast/ramcast.h>
 
 typedef struct {
 	float x, y, z;
@@ -12,21 +12,21 @@ int main(void) {
 
 	/* Init — auto-size pool, 1MB managed heap */
 	Mem_Init(0);
-	Mem_InitManagedHeap(MEM_MB(1));
+	Mem_InitManagedHeap(RAMCAST_MB(1));
 
 	/* Islands */
-	mem_island_t world = Mem_CreateIsland("World", MEM_MB(2), 10, ISL_STATIC);
-	Mem_CreateIsland("Temporary", MEM_KB(512), 20, ISL_TRANSIENT);
+	mem_island_t world = Mem_CreateIsland("World", RAMCAST_MB(2), 10, ISL_STATIC);
+	Mem_CreateIsland("Temporary", RAMCAST_KB(512), 20, ISL_TRANSIENT);
 	printf("Islands created.\n");
 
 	/* Island alloc + SQ zero */
-	void *map = Mem_IslandAlloc(world, MEM_MB(1));
-	Mem_ZeroSQ(map, MEM_MB(1));
+	void *map = Mem_IslandAlloc(world, RAMCAST_MB(1));
+	Mem_ZeroSQ(map, RAMCAST_MB(1));
 	printf("Map data: 1MB zeroed via Store Queue.\n");
 
 	/* Island alloc + SQ copy */
-	void *backup = Mem_IslandAlloc(world, MEM_MB(1));
-	Mem_CopySQ(backup, map, MEM_MB(1));
+	void *backup = Mem_IslandAlloc(world, RAMCAST_MB(1));
+	Mem_CopySQ(backup, map, RAMCAST_MB(1));
 	printf("Map backed up via SQ copy.\n");
 
 	/* Managed heap */

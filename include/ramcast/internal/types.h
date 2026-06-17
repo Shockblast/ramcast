@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #define RAMCAST_KB(x) ((size_t)(x) * 1024)
 #define RAMCAST_MB(x) ((size_t)(x) * 1024 * 1024)
@@ -27,21 +28,21 @@ typedef enum {
 
 #define RAMCAST_TAG_USER_BASE  1025
 
+typedef struct ramcast_island_s *ramcast_island_t;
+
 /* Backward-compatible aliases (public API) */
 typedef ramcast_strategy_t mem_strategy_t;
 typedef ramcast_type_t     mem_type_t;
 typedef ramcast_island_t   mem_island_t;
 
-#define RC_TAG_NONE       RAMCAST_TAG_NONE
-#define RC_TAG_SYSTEM     RAMCAST_TAG_SYSTEM
-#define RC_TAG_ENTITIES   RAMCAST_TAG_ENTITIES
-#define RC_TAG_USER_BASE  RAMCAST_TAG_USER_BASE
+#define RC_TAG_NONE          RAMCAST_TAG_NONE
+#define RC_TAG_SYSTEM        RAMCAST_TAG_SYSTEM
+#define RC_TAG_ENTITIES      RAMCAST_TAG_ENTITIES
+#define RC_TAG_USER_BASE     RAMCAST_TAG_USER_BASE
 #define MEM_STRATEGY_MANAGED RAMCAST_STRATEGY_MANAGED
 #define MEM_STRATEGY_LINEAR  RAMCAST_STRATEGY_LINEAR
-#define ISL_STATIC        RAMCAST_ISL_STATIC
-#define ISL_TRANSIENT     RAMCAST_ISL_TRANSIENT
-
-typedef struct ramcast_island_s *ramcast_island_t;
+#define ISL_STATIC           RAMCAST_ISL_STATIC
+#define ISL_TRANSIENT        RAMCAST_ISL_TRANSIENT
 
 typedef struct ramcast_block_s {
 	size_t size;
@@ -81,14 +82,16 @@ extern void (*ramcast_print_func)(const char *, ...);
 #define RAMCAST_PREFETCH_ALLOC_TARGET(uni) \
 	ram_pref((char *)(uni)->base + (uni)->used)
 
-void ramcast_check(const char *label);
+void Mem_Check(const char *label);
 
 #if RAMCAST_CANARY_ENABLED
-int ramcast_verify_canaries(const char *label);
+int Mem_VerifyCanaries(const char *label);
 #endif
 
-const char *ramcast_format_size(size_t bytes);
-float ramcast_percentage(size_t part, size_t total);
+const char *mem_format_size(size_t bytes);
+float mem_percentage(size_t part, size_t total);
+#define ramcast_format_size mem_format_size
+#define ramcast_percentage mem_percentage
 
 bool ramcast_free_locked(void *ptr);
 struct ramcast_island_s *ramcast_find_island_by_tag(int tag);

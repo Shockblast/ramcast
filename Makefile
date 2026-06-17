@@ -42,7 +42,7 @@ BUILD_HW   := $(BUILD_DIR)/hw
 BUILD_PC   := $(BUILD_DIR)/pc
 BUILD_PC32 := $(BUILD_DIR)/pc32
 
-# Test sources — must match tests/*.c (KOS-dependent ones listed but skipped on PC)
+# Multiplataforma test sources (compile on both DC and PC)
 TEST_SRCS := tests/test_ramcast.c \
              tests/test_alignment.c \
              tests/test_islands.c \
@@ -50,22 +50,18 @@ TEST_SRCS := tests/test_ramcast.c \
              tests/test_bench.c \
              tests/test_entities.c \
              tests/test_entity_bench.c \
-             tests/test_sq_bench.c \
-             tests/test_sq_stress.c \
              tests/test_erase.c \
              tests/test_assets.c \
              tests/test_external_pressure.c \
-             tests/test_stack_config.c \
-             tests/test_kos_coexistence.c
+             tests/test_stack_config.c
 
-# PC-compatible test sources (no arch/timer.h dependency)
-PC_TEST_SRCS := tests/test_ramcast.c \
-                tests/test_alignment.c \
-                tests/test_islands.c \
-                tests/test_stack_config.c \
-                tests/test_erase.c \
-                tests/test_entities.c \
-                tests/test_assets.c
+# Dreamcast-only test sources (SQ + KOS-specific, in tests/dreamcast/)
+DC_TEST_SRCS := tests/dreamcast/test_sq_bench.c \
+                tests/dreamcast/test_sq_stress.c \
+                tests/dreamcast/test_kos_coexistence.c
+
+# PC-compatible test sources (all multiplataforma tests)
+PC_TEST_SRCS := $(TEST_SRCS)
 
 # Library source files
 LIB_C_OBJS := src/core.o \
@@ -76,7 +72,7 @@ LIB_C_OBJS := src/core.o \
 				src/entity.o \
 				src/asset.o
 
-LIB_ASM_OBJS := src/sh4/core.o
+LIB_ASM_OBJS := src/platform/dreamcast/core.o
 
 # Build mode
 ifeq ($(BUILD),debug)
@@ -105,11 +101,11 @@ ALL_LDFLAGS  := $(KOS_LDFLAGS)
 ALL_LIBS     := $(CUSTOM_LIBS) $(KOS_LIBS)
 
 # PC compilation
-PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_PC $(OPT_CFLAGS) -Wall
+PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(OPT_CFLAGS) -Wall
 PC_LDFLAGS  := -pthread -L$(LIB_DIR) -lramcast_pc
 
 # PC 32-bit compilation (x86, -m32)
-PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_PC $(OPT_CFLAGS) -Wall -m32
+PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(OPT_CFLAGS) -Wall -m32
 PC32_LDFLAGS  := -m32 -pthread -L$(LIB_DIR) -lramcast_pc32
 
 # SH4ZAM assembly object (HW only)
@@ -203,7 +199,8 @@ endif
 # DC Tests & Demo                                         #
 # ------------------------------------------------------ #
 ifdef KOS_AVAILABLE
-TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/%.elf,$(TEST_SRCS))
+TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/%.elf,$(TEST_SRCS)) \
+             $(patsubst tests/%.c,$(BIN_DIR)/%.elf,$(DC_TEST_SRCS))
 TARGET_EXAMPLE := $(BIN_DIR)/demo.elf
 
 test: $(TARGET_HW) $(TEST_BINS)
@@ -316,15 +313,14 @@ ifdef KOS_AVAILABLE
 
 KOS_ADDONS_DIR ?= $(KOS_BASE)/addons
 
-install_dc: $(TARGET_HW)
+install_dreamcast: $(TARGET_HW)
 	@echo "====> Installing to $(KOS_ADDONS_DIR)..."
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/dreamcast
-	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include/ramcast
+	$(Q)cp -r $(INC_DIR)/ramcast $(KOS_ADDONS_DIR)/include/
 	$(Q)cp $(TARGET_HW) $(KOS_ADDONS_DIR)/lib/dreamcast/
-	$(Q)cp $(INC_DIR)/*.h $(KOS_ADDONS_DIR)/include/ramcast/
 	@echo "Installed ramcast in $(KOS_ADDONS_DIR)!"
 
-uninstall_dc:
+uninstall_dreamcast:
 	@echo "====> Uninstalling ramcast from KOS..."
 	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast*.a
 	$(Q)rm -rf $(KOS_ADDONS_DIR)/include/ramcast
@@ -332,10 +328,10 @@ uninstall_dc:
 
 else
 
-install_dc:
+install_dreamcast:
 	@echo "KOS toolchain not available. Install only works inside the KOS container."
 
-uninstall_dc:
+uninstall_dreamcast:
 	@echo "KOS toolchain not available. Uninstall only works inside the KOS container."
 
 endif
@@ -344,34 +340,35 @@ endif
 INSTALL_PC_LIB_DIR ?= /usr/local/lib
 INSTALL_PC_INC_DIR ?= /usr/local/include
 
-install_pc: $(TARGET_PC)
-	@echo "====> Installing PC library to $(INSTALL_PC_LIB_DIR)..."
+install_linux: $(TARGET_PC)
+	@echo "====> Installing Linux library to $(INSTALL_PC_LIB_DIR)..."
 	$(Q)mkdir -p $(INSTALL_PC_LIB_DIR) $(INSTALL_PC_INC_DIR)/ramcast
 	$(Q)cp $(TARGET_PC) $(INSTALL_PC_LIB_DIR)/libramcast.a
-	$(Q)cp $(INC_DIR)/*.h $(INSTALL_PC_INC_DIR)/ramcast/
-	@echo "Installed ramcast PC library in $(INSTALL_PC_LIB_DIR)!"
+	$(Q)cp -r $(INC_DIR)/ramcast $(INSTALL_PC_INC_DIR)/
+	@echo "Installed ramcast Linux library in $(INSTALL_PC_LIB_DIR)!"
 
-uninstall_pc:
-	@echo "====> Uninstalling ramcast PC library..."
+uninstall_linux:
+	@echo "====> Uninstalling ramcast Linux library..."
 	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast*.a
 	$(Q)rm -rf $(INSTALL_PC_INC_DIR)/ramcast
 	@echo "Uninstalled."
 
-install_pc32: $(TARGET_PC32)
-	@echo "====> Installing PC 32-bit library to $(INSTALL_PC_LIB_DIR)..."
+install_linux32: $(TARGET_PC32)
+	@echo "====> Installing Linux 32-bit library to $(INSTALL_PC_LIB_DIR)..."
 	$(Q)mkdir -p $(INSTALL_PC_LIB_DIR) $(INSTALL_PC_INC_DIR)/ramcast
 	$(Q)cp $(TARGET_PC32) $(INSTALL_PC_LIB_DIR)/libramcast32.a
-	$(Q)cp $(INC_DIR)/*.h $(INSTALL_PC_INC_DIR)/ramcast/
-	@echo "Installed ramcast PC 32-bit library in $(INSTALL_PC_LIB_DIR)!"
+	$(Q)cp -r $(INC_DIR)/ramcast $(INSTALL_PC_INC_DIR)/
+	@echo "Installed ramcast Linux 32-bit library in $(INSTALL_PC_LIB_DIR)!"
 
-uninstall_pc32:
-	@echo "====> Uninstalling ramcast PC 32-bit library..."
+uninstall_linux32:
+	@echo "====> Uninstalling ramcast Linux 32-bit library..."
 	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast32.a
+	$(Q)rm -rf $(INSTALL_PC_INC_DIR)/ramcast
 	@echo "Uninstalled."
 
-install_all: install_dc install_pc install_pc32
+install_all: install_dreamcast install_linux install_linux32
 
-uninstall_all: uninstall_dc uninstall_pc uninstall_pc32
+uninstall_all: uninstall_dreamcast uninstall_linux uninstall_linux32
 
 install: install_all
 
@@ -380,6 +377,10 @@ uninstall: uninstall_all
 # ------------------------------------------------------ #
 # Utility                                                 #
 # ------------------------------------------------------ #
+check:
+	@echo "====> Checking required tools..."
+	$(Q)tools/check_reqs.sh $(or $(MAKECMDGOALS),all)
+
 config:
 	@echo "=== ramcast Configuration ==="
 	@echo "USE_SQ:     $(if $(filter no,$(USE_SQ)),no,yes)"
@@ -402,4 +403,4 @@ cleanall: clean
 -include $(BUILD_DIR)/*.d
 -include $(BUILD_DIR)/**/*.d
 
-.PHONY: all pc pc32 test test_pc test_pc32 example demo_pc demo_pc32 install install_dc install_pc install_pc32 install_all uninstall uninstall_dc uninstall_pc uninstall_pc32 uninstall_all config clean cleanall
+.PHONY: all pc pc32 test test_pc test_pc32 example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_all check config clean cleanall

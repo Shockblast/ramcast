@@ -3,10 +3,9 @@
 #include <string.h>
 #include <unistd.h>
 #include <malloc.h>
-#include <ramcast.h>
+#include <ramcast/ramcast.h>
 #include <arch/arch.h>
 #include <arch/timer.h>
-#include "../src/ramcast_internal.h"
 
 /* ════════════════════════════════════════════════════════════
    CONFIGURACIÓN

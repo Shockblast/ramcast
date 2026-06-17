@@ -3,14 +3,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
-
-#if defined(PLATFORM_DREAMCAST)
-#  include "dreamcast/internal/cache.h"
-#elif defined(PLATFORM_LINUX)
-#  include "linux/internal/cache.h"
-#else
-#  error "RAMCAST: Unknown platform"
-#endif
+#include <string.h>
 
 #define RAMCAST_ATTR_MALLOC          __attribute__((__malloc__))
 #define RAMCAST_ATTR_RETURNS_NONNULL __attribute__((returns_nonnull))
@@ -27,6 +20,14 @@
 #define RAMCAST_UNLIKELY(x)          __builtin_expect(!!(x), 0)
 #define RAMCAST_COMPILER_BARRIER()   __asm__ __volatile__("" ::: "memory")
 
+#if defined(PLATFORM_DREAMCAST)
+#  include "../dreamcast/internal/cache.h"
+#elif defined(PLATFORM_LINUX)
+#  include "../linux/internal/cache.h"
+#else
+#  error "RAMCAST: Unknown platform"
+#endif
+
 #ifndef RAMCAST_IS_ALIGNED
 #define RAMCAST_IS_ALIGNED(ptr, align) \
 	(((uintptr_t)(ptr) & ((align) - 1)) == 0)
@@ -41,5 +42,24 @@
 #define RAMCAST_ALIGN_SIZE(size, align) \
 	(((size) + ((align) - 1)) & ~((align) - 1))
 #endif
+
+/* Optimized memory operations (platform-aware) */
+static RAMCAST_INLINE void ramcast_mem_set_fast(void *dest, int val, size_t size) {
+#if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
+	if (RAMCAST_LIKELY(val == 0 && !((uintptr_t)dest & 7) && !(size & 7))) {
+		shz_memset8(dest, 0, size);
+		return;
+	}
+#endif
+	memset(dest, val, size);
+}
+
+static RAMCAST_INLINE void ramcast_mem_zero_fast(void *dest, size_t size) {
+	ramcast_mem_set_fast(dest, 0, size);
+}
+
+static RAMCAST_INLINE void ramcast_mem_copy_fast(void *dest, const void *src, size_t size) {
+	memcpy(dest, src, size);
+}
 
 #endif /* RAMCAST_INTERNAL_CACHE_H */

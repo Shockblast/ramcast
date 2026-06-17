@@ -2,9 +2,9 @@
 #define RAMCAST_INTERNAL_LOCK_H
 
 #if defined(PLATFORM_DREAMCAST)
-#  include "dreamcast/internal/lock.h"
+#  include "../dreamcast/internal/lock.h"
 #elif defined(PLATFORM_LINUX)
-#  include "linux/internal/lock.h"
+#  include "../linux/internal/lock.h"
 #else
 #  error "RAMCAST: Unknown platform"
 #endif

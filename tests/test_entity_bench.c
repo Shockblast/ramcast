@@ -1,6 +1,5 @@
 #include <stdio.h>
-#include <ramcast.h>
-#include <arch/timer.h>
+#include <ramcast/ramcast.h>
 
 #define ENTITY_COUNT 2048
 #define BENCH_ITERATIONS 100
@@ -40,11 +39,11 @@ void run_entity_benchmark() {
 
 	/* 1. Benchmark Spawning (Uses SQ Zeroing) */
 	printf("Benchmarking spawning of %d entities...\n", ENTITY_COUNT);
-	uint64_t spawn_start = timer_ns_gettime64();
+	uint64_t spawn_start = RAMCAST_GETTIME();
 	for (int i = 0; i < ENTITY_COUNT; i++) {
 		handles[i] = E_SpawnEntity(container);
 	}
-	uint64_t spawn_end = timer_ns_gettime64();
+	uint64_t spawn_end = RAMCAST_GETTIME();
 	uint64_t spawn_total_ns = spawn_end - spawn_start;
 	printf("  Spawn Total time: %llu ns\n", spawn_total_ns);
 	printf("  Spawn Per entity: %llu ns\n", spawn_total_ns / ENTITY_COUNT);
@@ -52,11 +51,11 @@ void run_entity_benchmark() {
 	printf("\nBenchmarking iteration of %d entities (%d iterations)...\n", ENTITY_COUNT, BENCH_ITERATIONS);
 
 	/* 2. Benchmark E_ForEach (Optimized Linear Access) */
-	uint64_t start = timer_ns_gettime64();
+	uint64_t start = RAMCAST_GETTIME();
 	for (int i = 0; i < BENCH_ITERATIONS; i++) {
 		E_ForEach(container, entity_update);
 	}
-	uint64_t end = timer_ns_gettime64();
+	uint64_t end = RAMCAST_GETTIME();
 	
 	uint64_t total_ns = end - start;
 	uint64_t avg_ns = total_ns / BENCH_ITERATIONS;
@@ -72,12 +71,12 @@ void run_entity_benchmark() {
 	/* 3. Benchmark Freeing (Uses SQ Copy for Swap and Pop) */
 	printf("\nBenchmarking deletion (Freeing) of %d entities...\n", ENTITY_COUNT);
 	
-	uint64_t free_start = timer_ns_gettime64();
+	uint64_t free_start = RAMCAST_GETTIME();
 	for (int i = 0; i < ENTITY_COUNT; i++) {
 		/* Freeing each handle will trigger Swap and Pop internally */
 		E_FreeEntity(container, handles[i]);
 	}
-	uint64_t free_end = timer_ns_gettime64();
+	uint64_t free_end = RAMCAST_GETTIME();
 	
 	uint64_t free_total_ns = free_end - free_start;
 	printf("  Free Total time: %llu ns\n", free_total_ns);
@@ -91,7 +90,7 @@ void run_entity_benchmark() {
 int main() {
 	Mem_Init(0);
 	/* Need enough memory for 2048 entities of 32 bytes each + overhead */
-	Mem_InitManagedHeap(MEM_MB(1));
+	Mem_InitManagedHeap(RAMCAST_MB(1));
 
 	printf("========== ramcast Entity Performance Bench ==========\n");
 	run_entity_benchmark();

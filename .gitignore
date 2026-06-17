@@ -21,6 +21,7 @@
 !ramcast
 
 # 5. Allow Documentation & License
+!MULTIPLATFORM.md
 !README.md
 !LICENSE
 !docs/

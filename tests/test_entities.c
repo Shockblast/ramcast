@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <assert.h>
-#include <ramcast.h>
+#include <ramcast/ramcast.h>
 
 typedef struct {
 	float x, y, z;
