@@ -30,9 +30,7 @@ else
   ifneq ($(MAKECMDGOALS),)
     NON_KOS_GOALS := pc pc32 test test_pc test_pc32 demo_pc demo_pc32 \
                      install_dreamcast install_linux install_linux32 \
-                     install_dc install_pc install_pc32 \
                      uninstall_dreamcast uninstall_linux uninstall_linux32 \
-                     uninstall_dc uninstall_pc uninstall_pc32 \
                      install_all uninstall_all install uninstall \
                      check clean cleanall config
     ifneq ($(filter $(NON_KOS_GOALS),$(MAKECMDGOALS)),$(MAKECMDGOALS))
@@ -107,12 +105,11 @@ ALL_LDFLAGS  := $(KOS_LDFLAGS)
 ALL_LIBS     := $(CUSTOM_LIBS) $(KOS_LIBS)
 
 # PC compilation
-# PLATFORM_PC kept as temporary alias for backwards compatibility (plan §5)
-PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX -DPLATFORM_PC $(OPT_CFLAGS) -Wall
+PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(OPT_CFLAGS) -Wall
 PC_LDFLAGS  := -pthread -L$(LIB_DIR) -lramcast_pc
 
 # PC 32-bit compilation (x86, -m32)
-PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX -DPLATFORM_PC $(OPT_CFLAGS) -Wall -m32
+PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(OPT_CFLAGS) -Wall -m32
 PC32_LDFLAGS  := -m32 -pthread -L$(LIB_DIR) -lramcast_pc32
 
 # SH4ZAM assembly object (HW only)
@@ -381,14 +378,6 @@ install: install_all
 
 uninstall: uninstall_all
 
-# Backwards-compatible install aliases (plan §3 paso 13)
-install_dc: install_dreamcast
-uninstall_dc: uninstall_dreamcast
-install_pc: install_linux
-uninstall_pc: uninstall_linux
-install_pc32: install_linux32
-uninstall_pc32: uninstall_linux32
-
 # ------------------------------------------------------ #
 # Utility                                                 #
 # ------------------------------------------------------ #
@@ -418,4 +407,4 @@ cleanall: clean
 -include $(BUILD_DIR)/*.d
 -include $(BUILD_DIR)/**/*.d
 
-.PHONY: all pc pc32 test test_pc test_pc32 example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_dc install_pc install_pc32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_dc uninstall_pc uninstall_pc32 uninstall_all check config clean cleanall
+.PHONY: all pc pc32 test test_pc test_pc32 example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_all check config clean cleanall
