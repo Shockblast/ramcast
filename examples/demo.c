@@ -70,7 +70,7 @@ int main(void) {
 	Mem_Stats();
 
 	printf("\n=== Demo OK ===\n");
-#ifdef PLATFORM_PC
+#ifdef PLATFORM_LINUX
 	return 0;
 #else
 	while (1);
