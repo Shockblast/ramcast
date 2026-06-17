@@ -25,10 +25,6 @@
 #include "entity.h"
 #include "asset.h"
 
-#if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
-#  include <sh4zam/shz_mem.h>
-#endif
-
 #ifndef RAMCAST_LOG
 #define RAMCAST_LOG(...) do { if (ramcast_print_func) ramcast_print_func(__VA_ARGS__); else RAMCAST_PRINTF(__VA_ARGS__); } while(0)
 #endif

@@ -43,6 +43,10 @@
 	(((size) + ((align) - 1)) & ~((align) - 1))
 #endif
 
+#if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
+#  include <sh4zam/shz_mem.h>
+#endif
+
 /* Optimized memory operations (platform-aware) */
 static RAMCAST_INLINE void ramcast_mem_set_fast(void *dest, int val, size_t size) {
 #if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
