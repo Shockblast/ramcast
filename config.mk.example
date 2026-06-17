@@ -15,3 +15,8 @@ INC_DIR   := include
 
 # Dependencies
 USE_SH4ZAM := yes  # Set to 'no' to disable SH4ZAM-optimized memcpy/memmove
+
+# PC 32-bit build
+# Set to 'yes' to enable 32-bit x86 compilation via -m32 (requires gcc-multilib)
+# Use 'make pc32' target regardless of this setting
+PC_M32 := no

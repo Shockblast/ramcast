@@ -7,6 +7,10 @@
 /* Initialize the memory manager. Must be called at startup. */
 void Mem_Init(size_t initial_size);
 
+/* Initialize with an explicit memory pool range (bypasses audit/sbrk).
+   Used when the hosting environment (e.g. KOS) pre-allocates the pool. */
+void Mem_InitEx(void *start, size_t size);
+
 /* Initialize a managed heap island for general purpose allocations */
 void Mem_InitManagedHeap(size_t size);
 

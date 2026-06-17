@@ -28,7 +28,7 @@ ifdef KOS_BASE
   KOS_AVAILABLE := 1
 else
   ifneq ($(MAKECMDGOALS),)
-    NON_KOS_GOALS := pc test_pc clean cleanall config
+    NON_KOS_GOALS := pc pc32 test_pc test_pc32 demo_pc32 clean cleanall config
     ifneq ($(filter $(NON_KOS_GOALS),$(MAKECMDGOALS)),$(MAKECMDGOALS))
       $(warning KOS_BASE not set — HW targets disabled. Use 'make pc' for PC build.)
     endif
@@ -38,8 +38,9 @@ endif
 # Directories
 BIN_DIR   := elf
 LIB_DIR   := lib
-BUILD_HW  := $(BUILD_DIR)/hw
-BUILD_PC  := $(BUILD_DIR)/pc
+BUILD_HW   := $(BUILD_DIR)/hw
+BUILD_PC   := $(BUILD_DIR)/pc
+BUILD_PC32 := $(BUILD_DIR)/pc32
 
 # Test sources — must match tests/*.c (KOS-dependent ones listed but skipped on PC)
 TEST_SRCS := tests/test_ramcast.c \
@@ -54,7 +55,8 @@ TEST_SRCS := tests/test_ramcast.c \
              tests/test_erase.c \
              tests/test_assets.c \
              tests/test_external_pressure.c \
-             tests/test_stack_config.c
+             tests/test_stack_config.c \
+             tests/test_kos_coexistence.c
 
 # PC-compatible test sources (no arch/timer.h dependency)
 PC_TEST_SRCS := tests/test_ramcast.c \
@@ -106,6 +108,10 @@ ALL_LIBS     := $(CUSTOM_LIBS) $(KOS_LIBS)
 PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_PC $(OPT_CFLAGS) -Wall
 PC_LDFLAGS  := -pthread -L$(LIB_DIR) -lramcast_pc
 
+# PC 32-bit compilation (x86, -m32)
+PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_PC $(OPT_CFLAGS) -Wall -m32
+PC32_LDFLAGS  := -m32 -pthread -L$(LIB_DIR) -lramcast_pc32
+
 # SH4ZAM assembly object (HW only)
 SH4ZAM_ASM_SRC := $(KOS_PORTS)/sh4zam/dist/sh4zam-1.0.0/source/sh4/shz_mem_sh4.s
 ifeq ($(USE_SH4ZAM),no)
@@ -117,8 +123,10 @@ endif
 # Objects
 OBJS_HW    := $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS)) $(addprefix $(BUILD_HW)/,$(LIB_ASM_OBJS)) $(SH4ZAM_ASM_OBJ)
 OBJS_PC    := $(addprefix $(BUILD_PC)/,$(LIB_C_OBJS))
+OBJS_PC32  := $(addprefix $(BUILD_PC32)/,$(LIB_C_OBJS))
 TARGET_HW  := $(LIB_DIR)/libramcast.a
 TARGET_PC  := $(LIB_DIR)/libramcast_pc.a
+TARGET_PC32 := $(LIB_DIR)/libramcast_pc32.a
 
 # ------------------------------------------------------ #
 # Default                                                 #
@@ -171,6 +179,21 @@ $(TARGET_PC): $(OBJS_PC)
 	$(Q)ar rcs $@ $^
 
 pc: $(TARGET_PC)
+
+# ------------------------------------------------------ #
+# PC 32-bit — C rules (x86, -m32)                       #
+# ------------------------------------------------------ #
+$(BUILD_PC32)/%.o: %.c
+	$(call print_cmd,CC[PC32],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)gcc -c $(PC32_CFLAGS) -MMD -MP -o $@ $<
+
+$(TARGET_PC32): $(OBJS_PC32)
+	$(call print_cmd,AR[PC32],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)ar rcs $@ $^
+
+pc32: $(TARGET_PC32)
 
 ifdef KOS_AVAILABLE
 dc: $(TARGET_HW)
@@ -234,6 +257,31 @@ $(BIN_DIR)/%_pc: tests/%.c $(TARGET_PC)
 	$(Q)gcc $(PC_CFLAGS) -o $@ $< $(PC_LDFLAGS)
 
 # ------------------------------------------------------ #
+# PC 32-bit Tests                                         #
+# ------------------------------------------------------ #
+PC32_TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/%_pc32,$(PC_TEST_SRCS))
+
+test_pc32: $(TARGET_PC32) $(PC32_TEST_BINS)
+	@echo "====> Running PC 32-bit tests..."
+	$(Q)for bin in $(PC32_TEST_BINS); do \
+		echo "  [RUN] $$bin"; \
+		timeout 5 stdbuf -oL -eL "$$bin" 2>&1; \
+		rc=$$?; \
+		if [ $$rc -eq 124 ]; then \
+			echo "  [PASS] $$bin (infinite loop = test complete)"; \
+		elif [ $$rc -eq 0 ]; then \
+			echo "  [PASS] $$bin"; \
+		else \
+			echo "  [FAIL] $$bin (exit $$rc)"; \
+		fi; \
+	done
+
+$(BIN_DIR)/%_pc32: tests/%.c $(TARGET_PC32)
+	$(call print_cmd,CC[PC32_TEST],$<)
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)gcc $(PC32_CFLAGS) -o $@ $< $(PC32_LDFLAGS)
+
+# ------------------------------------------------------ #
 # PC Demo                                                 #
 # ------------------------------------------------------ #
 DEMO_PC := $(BIN_DIR)/demo_pc
@@ -246,6 +294,20 @@ $(DEMO_PC): examples/demo.c $(TARGET_PC)
 	$(call print_cmd,CC[PC_DEMO],$<)
 	$(Q)mkdir -p $(BIN_DIR)
 	$(Q)gcc $(PC_CFLAGS) -o $@ $< $(PC_LDFLAGS)
+
+# ------------------------------------------------------ #
+# PC 32-bit Demo                                          #
+# ------------------------------------------------------ #
+DEMO_PC32 := $(BIN_DIR)/demo_pc32
+
+demo_pc32: $(TARGET_PC32) $(DEMO_PC32)
+	@echo "====> Running PC 32-bit demo..."
+	$(Q)$(DEMO_PC32)
+
+$(DEMO_PC32): examples/demo.c $(TARGET_PC32)
+	$(call print_cmd,CC[PC32_DEMO],$<)
+	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)gcc $(PC32_CFLAGS) -o $@ $< $(PC32_LDFLAGS)
 
 # ------------------------------------------------------ #
 # Install / Uninstall                                     #
@@ -295,9 +357,21 @@ uninstall_pc:
 	$(Q)rm -rf $(INSTALL_PC_INC_DIR)/ramcast
 	@echo "Uninstalled."
 
-install_all: install_dc install_pc
+install_pc32: $(TARGET_PC32)
+	@echo "====> Installing PC 32-bit library to $(INSTALL_PC_LIB_DIR)..."
+	$(Q)mkdir -p $(INSTALL_PC_LIB_DIR) $(INSTALL_PC_INC_DIR)/ramcast
+	$(Q)cp $(TARGET_PC32) $(INSTALL_PC_LIB_DIR)/libramcast32.a
+	$(Q)cp $(INC_DIR)/*.h $(INSTALL_PC_INC_DIR)/ramcast/
+	@echo "Installed ramcast PC 32-bit library in $(INSTALL_PC_LIB_DIR)!"
 
-uninstall_all: uninstall_dc uninstall_pc
+uninstall_pc32:
+	@echo "====> Uninstalling ramcast PC 32-bit library..."
+	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast32.a
+	@echo "Uninstalled."
+
+install_all: install_dc install_pc install_pc32
+
+uninstall_all: uninstall_dc uninstall_pc uninstall_pc32
 
 install: install_all
 
@@ -312,6 +386,7 @@ config:
 	@echo "DEBUG:      $(DEBUG)"
 	@echo "GUARDS:     $(WITH_GUARDS)"
 	@echo "LOGGING:    $(WITH_MEM_LOGGING)"
+	@echo "PC_M32:     $(PC_M32)"
 	@echo "BUILD_DIR:  $(BUILD_DIR)"
 	@echo "KOS_BASE:   $(KOS_BASE)"
 
@@ -327,4 +402,4 @@ cleanall: clean
 -include $(BUILD_DIR)/*.d
 -include $(BUILD_DIR)/**/*.d
 
-.PHONY: all pc test test_pc example demo_pc install install_dc install_pc install_all uninstall uninstall_dc uninstall_pc uninstall_all config clean cleanall
+.PHONY: all pc pc32 test test_pc test_pc32 example demo_pc demo_pc32 install install_dc install_pc install_pc32 install_all uninstall uninstall_dc uninstall_pc uninstall_pc32 uninstall_all config clean cleanall

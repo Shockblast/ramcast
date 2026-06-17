@@ -93,6 +93,40 @@ MEM_ATTR_COLD void Mem_Init(size_t initial_size) {
 #endif
 }
 
+MEM_ATTR_COLD void Mem_InitEx(void *start, size_t size) {
+	if (mem_pool) return;
+
+	if (MEM_UNLIKELY(!start || size < MEM_KB(64))) {
+		RAMCAST_ERROR(1, "Mem_InitEx: Invalid pool (start=%p, size=%zu)\n",
+		              (void *)start, size);
+		return;
+	}
+
+	mem_pool = (uint8_t *)start;
+	mem_pool_total = size;
+	mem_current_floor = mem_pool;
+	island_head = NULL;
+	island_tail = NULL;
+
+	RAMCAST_LOG("[RAMCAST] Initializing via Mem_InitEx (%s @ %p)... Canary: %s\n", 
+		mem_format_size(size),
+		(void *)start,
+#if MEM_CANARY_ENABLED
+		"ENABLED"
+#else
+		"DISABLED"
+#endif
+	);
+
+#ifdef PLATFORM_PC
+	pthread_mutexattr_t attr;
+	pthread_mutexattr_init(&attr);
+	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+	pthread_mutex_init(&managed_mutex, &attr);
+	pthread_mutexattr_destroy(&attr);
+#endif
+}
+
 MEM_ATTR_COLD void Mem_InitManagedHeap(size_t size) {
 	if (MEM_UNLIKELY(!mem_pool)) Mem_Init(0);
 	if (fast_head) return; /* Already initialized */

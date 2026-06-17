@@ -176,7 +176,21 @@ MEM_ATTR_HOT size_t Mem_GetIslandCapacity(int tag) {
 
 MEM_ATTR_HOT size_t Mem_GetIslandFree(int tag) {
 	struct mem_island_s *island = find_island_by_tag(tag);
-	return island ? (island->size - island->used) : 0;
+	if (!island) return 0;
+
+	size_t used = island->used;
+
+	/* If it's the managed heap island, calculate real usage from blocks */
+	if (island->strategy == MEM_STRATEGY_MANAGED && island->tag == RC_TAG_NONE) {
+		used = 0;
+		mem_block_t *block = fast_head;
+		while (block) {
+			if (!block->free) used += block->size + sizeof(mem_block_t);
+			block = block->next;
+		}
+	}
+
+	return island->size - used;
 }
 
 MEM_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
