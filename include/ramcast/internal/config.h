@@ -1,37 +1,18 @@
-#ifndef RAMCAST_CONFIG_H
-#define RAMCAST_CONFIG_H
+#ifndef RAMCAST_INTERNAL_CONFIG_H
+#define RAMCAST_INTERNAL_CONFIG_H
 
-/*
- * ramcast Configuration
- * 
- * Note: Memory sizes are now auto-detected by audit.c
- */
+#include <stddef.h>
 
-/* 
- * Safety Margins
- */
-#define MAX_SINGLE_ALLOC_MB   8      /* Sanity check for massive allocations */
-#ifndef PLATFORM_PC
-#define STACK_SAFETY_MARGIN    (MEM_MB(1))   /* DEPRECATED: Use Mem_SetStackSafetyMargin() */
-#define RC_CONFIG_DEFAULT_STACK_MARGIN (MEM_MB(1))
+#define RAMCAST_MAX_SINGLE_ALLOC_MB   8
 
-/* 
- * Hardware Constants
- */
-#define RAM_BASE_ADDRESS      0x8c000000
-#define SH4_CACHE_LINE        32
-#else
-#define STACK_SAFETY_MARGIN (MEM_KB(32))
-#define RC_CONFIG_DEFAULT_STACK_MARGIN (MEM_KB(32))
-#define RAM_BASE_ADDRESS      0
-#define SH4_CACHE_LINE        32
+#define RAMCAST_DEFAULT_SYSTEM_HEAP_SIZE (4 * 1024 * 1024)
+
+#if defined(PLATFORM_DREAMCAST)
+#  define RAMCAST_STACK_MARGIN    (1024 * 1024)
+#  define RAMCAST_DEFAULT_STACK_MARGIN (1024 * 1024)
+#elif defined(PLATFORM_LINUX)
+#  define RAMCAST_STACK_MARGIN    (32 * 1024)
+#  define RAMCAST_DEFAULT_STACK_MARGIN (32 * 1024)
 #endif
 
-/* 
- * DEFAULT_SYSTEM_HEAP_SIZE
- * This is the size of the 'System' island created on Mem_Init().
- * It is used for general purpose Mem_Alloc calls.
- */
-#define DEFAULT_SYSTEM_HEAP_SIZE (MEM_MB(4)) /* 4MB */
-
-#endif /* RAMCAST_CONFIG_H */
+#endif /* RAMCAST_INTERNAL_CONFIG_H */
