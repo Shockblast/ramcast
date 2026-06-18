@@ -22,7 +22,6 @@
 
 #include "internal/types.h"
 #include "memory.h"
-#include "entity.h"
 #include "asset.h"
 
 #if WITH_MEM_LOGGING

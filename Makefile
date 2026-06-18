@@ -58,8 +58,6 @@ TEST_SRCS := tests/test_ramcast.c \
              tests/test_islands.c \
              tests/test_stress.c \
              tests/test_bench.c \
-             tests/test_entities.c \
-             tests/test_entity_bench.c \
              tests/test_erase.c \
              tests/test_assets.c \
              tests/test_external_pressure.c \
@@ -79,7 +77,6 @@ LIB_C_OBJS_COMMON := src/core.o \
                      src/managed.o \
                      src/stats.o \
                      src/audit.o \
-                     src/entity.o \
                      src/asset.o \
                      src/platform/dispatch.o
 

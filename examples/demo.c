@@ -2,11 +2,6 @@
 #include <string.h>
 #include <ramcast/ramcast.h>
 
-typedef struct {
-	float x, y, z;
-	int health;
-} Player;
-
 int main(void) {
 	printf("=== ramcast Demo ===\n\n");
 
@@ -42,26 +37,6 @@ int main(void) {
 	memcpy(secret, "sensitive data", 14);
 	Mem_EraseTag(99);
 	printf("Tagged block: allocated, written, erased via SQ.\n");
-
-	/* Entity container */
-	e_config_t ecfg = {
-		.name = "Players",
-		.entity_size = sizeof(Player),
-		.max_entities = 64,
-		.tag = 30,
-		.type = ISL_STATIC,
-	};
-	e_container_t ec = E_ContainerInit(&ecfg);
-
-	e_handle_t h1 = E_SpawnEntity(ec);
-	Player *p = E_HandleToPtr(ec, h1);
-	p->x = 1.0f; p->y = 2.0f; p->z = 3.0f; p->health = 100;
-
-	E_SpawnEntity(ec);
-	printf("Entities: %lu active.\n", E_GetCount(ec));
-
-	E_FreeEntity(ec, h1);
-	printf("After free: %lu active.\n", E_GetCount(ec));
 
 	/* Guard check */
 	Mem_CheckAllGuards();
