@@ -11,7 +11,6 @@ void dc_dump_map(void) {
 	/* Cache boundaries to avoid calling sbrk(0) repeatedly */
 	extern char end[];
 	uintptr_t linker_end = (uintptr_t)end;
-	uintptr_t current_sbrk = (uintptr_t)sbrk(0);
 	uintptr_t mem_top = (uintptr_t)_arch_mem_top;
 	uintptr_t stack_boundary = mem_top - ramcast_stack_margin;
 

@@ -97,8 +97,8 @@ RAMCAST_ATTR_COLD void Mem_Stats(void) {
 	RAMCAST_LOG("----------------------------------------------------------------------\n");
 	
 #ifdef PLATFORM_DREAMCAST
-	size_t floor_used = ramcast_current_floor - ramcast_pool;
-	size_t kos_overhead = ramcast_pool - (uint8_t *)RAMCAST_RAM_BASE;
+	size_t floor_used __attribute__((unused)) = ramcast_current_floor - ramcast_pool;
+	size_t kos_overhead __attribute__((unused)) = ramcast_pool - (uint8_t *)RAMCAST_RAM_BASE;
 
 	RAMCAST_LOG("KOS + Binary   : %s\n", ramcast_format_size(kos_overhead));
 	RAMCAST_LOG("Islands Active : %s\n", ramcast_format_size(floor_used));
