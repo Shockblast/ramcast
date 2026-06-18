@@ -1,9 +1,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
-#include <ramcast.h>
-#include <arch/timer.h>
-#include "../src/ramcast_internal.h"
+#include <ramcast/ramcast.h>
 
 #define BENCH_ITERATIONS 100
 
@@ -23,9 +21,9 @@ void benchmark_transfer(size_t size) {
 	/* 1. Standard memcpy */
 	uint64_t standard_ns = 0;
 	for (int i = 0; i < BENCH_ITERATIONS; i++) {
-		uint64_t start = timer_ns_gettime64();
+		uint64_t start = RAMCAST_GETTIME();
 		memcpy(dst, src, size);
-		standard_ns += (timer_ns_gettime64() - start);
+		standard_ns += (RAMCAST_GETTIME() - start);
 	}
 	uint64_t avg_standard = standard_ns / BENCH_ITERATIONS;
 	printf("  Standard memcpy  (avg): %llu ns\n", avg_standard);
@@ -33,9 +31,9 @@ void benchmark_transfer(size_t size) {
 	/* 2. ramcast Mem_Copy (with libfastmem if enabled) */
 	uint64_t ramcast_ns = 0;
 	for (int i = 0; i < BENCH_ITERATIONS; i++) {
-		uint64_t start = timer_ns_gettime64();
+		uint64_t start = RAMCAST_GETTIME();
 		Mem_Copy(dst, src, size);
-		ramcast_ns += (timer_ns_gettime64() - start);
+		ramcast_ns += (RAMCAST_GETTIME() - start);
 	}
 	uint64_t avg_ramcast = ramcast_ns / BENCH_ITERATIONS;
 	printf("  ramcast Mem_Copy (avg): %llu ns\n", avg_ramcast);
@@ -55,15 +53,15 @@ void benchmark_transfer(size_t size) {
 int main() {
 	Mem_Init(0);
 	/* We need at least 20MB for the 10MB bench (src + dst) */
-	Mem_InitManagedHeap(MEM_MB(25)); 
+	Mem_InitManagedHeap(RAMCAST_MB(25)); 
 	printf("========== ramcast Performance Benchmarks ==========\n");
 	
-	benchmark_transfer(MEM_KB(1));        /* 1 KB */
-	benchmark_transfer(MEM_KB(10));       /* 10 KB */
-	benchmark_transfer(MEM_KB(100));      /* 100 KB */
-	benchmark_transfer(MEM_MB(1));     /* 1 MB */
-	benchmark_transfer(MEM_MB(5)); /* 5 MB */
-	benchmark_transfer(MEM_MB(10));/* 10 MB */
+	benchmark_transfer(RAMCAST_KB(1));        /* 1 KB */
+	benchmark_transfer(RAMCAST_KB(10));       /* 10 KB */
+	benchmark_transfer(RAMCAST_KB(100));      /* 100 KB */
+	benchmark_transfer(RAMCAST_MB(1));     /* 1 MB */
+	benchmark_transfer(RAMCAST_MB(5)); /* 5 MB */
+	benchmark_transfer(RAMCAST_MB(10));/* 10 MB */
 	
 	printf("==================================================\n");
 	printf("\n[Infinite Loop for Log Reading]\n");

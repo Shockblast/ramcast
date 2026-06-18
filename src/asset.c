@@ -1,12 +1,5 @@
-#include <stdio.h>
 #include <string.h>
-#include <ramcast.h>
-#include "ramcast_internal.h"
-
-#ifdef PLATFORM_PC
-#else
-#include <kos/fs.h>
-#endif
+#include <ramcast/ramcast.h>
 
 #define MAX_ASSETS 512
 #define ASSET_NAME_LEN 128
@@ -38,45 +31,23 @@ void Asset_Init(void) {
 }
 
 static int asset_read_file(const char *path, void **out_data, size_t *out_size) {
-#ifdef PLATFORM_PC
-	FILE *fp = fopen(path, "rb");
-	if (!fp) return -1;
+	void *fp = RAMCAST_FILE_OPEN(path, "rb");
+	if (!RAMCAST_FILE_VALID(fp)) return -1;
 
-	fseek(fp, 0, SEEK_END);
-	long sz = ftell(fp);
-	if (sz <= 0) { fclose(fp); return -1; }
-	fseek(fp, 0, SEEK_SET);
-
-	void *buf = Mem_Alloc((size_t)sz);
-	if (!buf) { fclose(fp); return -1; }
-
-	size_t got = fread(buf, 1, (size_t)sz, fp);
-	fclose(fp);
-
-	if (got != (size_t)sz) { Mem_Free(buf); return -1; }
-
-	*out_data = buf;
-	*out_size = (size_t)sz;
-	return 0;
-#else
-	int fd = fs_open(path, O_RDONLY);
-	if (fd < 0) return -1;
-
-	size_t sz = fs_total(fd);
-	if (sz == 0) { fs_close(fd); return -1; }
+	size_t sz = RAMCAST_FILE_TOTAL(fp);
+	if (sz == 0) { RAMCAST_FILE_CLOSE(fp); return -1; }
 
 	void *buf = Mem_Alloc(sz);
-	if (!buf) { fs_close(fd); return -1; }
+	if (!buf) { RAMCAST_FILE_CLOSE(fp); return -1; }
 
-	size_t got = fs_read(fd, buf, sz);
-	fs_close(fd);
+	size_t got = RAMCAST_FILE_READ(buf, sz, fp);
+	RAMCAST_FILE_CLOSE(fp);
 
 	if (got != sz) { Mem_Free(buf); return -1; }
 
 	*out_data = buf;
 	*out_size = sz;
 	return 0;
-#endif
 }
 
 static int asset_find_free_slot(void) {

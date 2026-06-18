@@ -1,8 +1,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <assert.h>
-#include <ramcast.h>
-#include "../src/ramcast_internal.h"
+#include <ramcast/ramcast.h>
 
 void test_island_contiguity() {
 	printf("Testing Sequential Island Contiguity...\n");

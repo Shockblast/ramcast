@@ -5,18 +5,17 @@
 # Build mode: release or debug
 BUILD := release
 
-# Debug options
-WITH_GUARDS := yes
-WITH_MEM_LOGGING := no
-
 # Build directories
 BUILD_DIR := build
 INC_DIR   := include
+# BIN_DIR and LIB_DIR default to 'bin' and 'lib' in the Makefile
+# Uncomment to override:
+# BIN_DIR := mybin
+# LIB_DIR := mylib
 
-# Dependencies
-USE_SH4ZAM := yes  # Set to 'no' to disable SH4ZAM-optimized memcpy/memmove
+# Dreamcast-only features
+USE_SH4ZAM := yes
 
-# PC 32-bit build
-# Set to 'yes' to enable 32-bit x86 compilation via -m32 (requires gcc-multilib)
-# Use 'make pc32' target regardless of this setting
-PC_M32 := no
+# Memory logging (lighter library if 'no')
+# When 'no', RAMCAST_LOG() becomes a no-op and the library has zero logging overhead
+WITH_MEM_LOGGING := no

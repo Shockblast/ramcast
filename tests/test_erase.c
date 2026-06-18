@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <string.h>
-#include <ramcast.h>
+#include <ramcast/ramcast.h>
 
 #define TEST_TAG (RC_TAG_USER_BASE + 42)
 #define BUFFER_SIZE 256
@@ -45,7 +45,7 @@ void test_erase_logic() {
 
 int main() {
 	Mem_Init(0);
-	Mem_InitManagedHeap(MEM_MB(1));
+	Mem_InitManagedHeap(RAMCAST_MB(1));
 
 	printf("========== ramcast Erase/Purge Tests ==========\n");
 	test_erase_logic();

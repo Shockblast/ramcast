@@ -1,0 +1,99 @@
+#ifndef RAMCAST_INTERNAL_TYPES_H
+#define RAMCAST_INTERNAL_TYPES_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+#define RAMCAST_KB(x) ((size_t)(x) * 1024)
+#define RAMCAST_MB(x) ((size_t)(x) * 1024 * 1024)
+
+#define RAMCAST_BLOCK_MAGIC    0x4D454D42
+#define RAMCAST_BLOCK_SENTINEL 0xDEADBEEF
+#define RAMCAST_ISLAND_MAGIC   0x49534C44
+
+typedef enum {
+	RAMCAST_STRATEGY_MANAGED = 0,
+	RAMCAST_STRATEGY_LINEAR  = 1
+} ramcast_strategy_t;
+
+typedef enum {
+	RAMCAST_ISL_STATIC = 0,
+	RAMCAST_ISL_TRANSIENT = 1
+} ramcast_type_t;
+
+#define RAMCAST_TAG_NONE       0
+#define RAMCAST_TAG_SYSTEM     1
+#define RAMCAST_TAG_ENTITIES   2
+
+#define RAMCAST_TAG_USER_BASE  1025
+
+typedef struct ramcast_island_s *ramcast_island_t;
+
+/* Backward-compatible aliases (public API) */
+typedef ramcast_strategy_t mem_strategy_t;
+typedef ramcast_type_t     mem_type_t;
+typedef ramcast_island_t   mem_island_t;
+
+#define RC_TAG_NONE          RAMCAST_TAG_NONE
+#define RC_TAG_SYSTEM        RAMCAST_TAG_SYSTEM
+#define RC_TAG_ENTITIES      RAMCAST_TAG_ENTITIES
+#define RC_TAG_USER_BASE     RAMCAST_TAG_USER_BASE
+#define MEM_STRATEGY_MANAGED RAMCAST_STRATEGY_MANAGED
+#define MEM_STRATEGY_LINEAR  RAMCAST_STRATEGY_LINEAR
+#define ISL_STATIC           RAMCAST_ISL_STATIC
+#define ISL_TRANSIENT        RAMCAST_ISL_TRANSIENT
+
+typedef struct ramcast_block_s {
+	size_t size;
+	int tag;
+	int free;
+	uint32_t magic;
+	uint32_t sentinel;
+	struct ramcast_block_s *prev, *next;
+	uint32_t padding[1];
+} RAMCAST_ALIGNAS_SIZE(32) ramcast_block_t;
+
+struct ramcast_island_s {
+	char name[32];
+	uint8_t *base;
+	size_t size;
+	size_t used;
+	int tag;
+	ramcast_strategy_t strategy;
+	ramcast_type_t type;
+	uint32_t magic;
+	struct ramcast_island_s *fallback;
+	struct ramcast_island_s *next;
+} RAMCAST_ALIGNAS_SIZE(32);
+
+extern uint8_t *ramcast_pool;
+extern size_t ramcast_pool_total;
+extern uint8_t *ramcast_current_floor;
+extern struct ramcast_island_s *ramcast_island_head;
+extern struct ramcast_island_s *ramcast_island_tail;
+extern ramcast_block_t *ramcast_fast_head;
+extern uint8_t *ramcast_managed_heap_end;
+extern int ramcast_in_mem_check;
+extern size_t ramcast_stack_margin;
+extern void (*ramcast_print_func)(const char *, ...);
+
+#define RAMCAST_PREFETCH_ISLAND(uni) ram_pref(uni)
+#define RAMCAST_PREFETCH_ALLOC_TARGET(uni) \
+	ram_pref((char *)(uni)->base + (uni)->used)
+
+void Mem_Check(const char *label);
+
+#if RAMCAST_CANARY_ENABLED
+int Mem_VerifyCanaries(const char *label);
+#endif
+
+const char *mem_format_size(size_t bytes);
+float mem_percentage(size_t part, size_t total);
+#define ramcast_format_size mem_format_size
+#define ramcast_percentage mem_percentage
+
+bool ramcast_free_locked(void *ptr);
+struct ramcast_island_s *ramcast_find_island_by_tag(int tag);
+
+#endif /* RAMCAST_INTERNAL_TYPES_H */

@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <assert.h>
-#include <ramcast.h>
+#include <ramcast/ramcast.h>
 
 #define STRESS_ITERATIONS 1000
 #define MAX_POINTERS 100
@@ -41,14 +41,13 @@ void test_managed_stress() {
 	printf("  ✓ Stress test complete, no corruptions detected.\n");
 }
 
-#include <arch/timer.h>
 
 int main() {
 	Mem_Init(0);
-	Mem_InitManagedHeap(MEM_MB(2)); /* 2MB for stress testing */
+	Mem_InitManagedHeap(RAMCAST_MB(2)); /* 2MB for stress testing */
 	
 	/* Seed with hardware timer for unique results each run */
-	srand((unsigned int)timer_ms_gettime64());
+	srand((unsigned int)RAMCAST_GETTIME());
 	
 	printf("========== ramcast Stress Tests ==========\n");
 	test_managed_stress();

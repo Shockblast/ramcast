@@ -1,19 +1,24 @@
 #include <stdio.h>
 #include <stdlib.h>
-#include <malloc.h>
-#include <ramcast.h>
-#include <arch/timer.h>
-
 #include <string.h>
+#include <ramcast/ramcast.h>
+
+#ifdef PLATFORM_DREAMCAST
+#include <malloc.h>
+#endif
 
 #define EXTERNAL_RESERVATION_MB 5
 #define RAMCAST_STRESS_ROUNDS 100
 #define MAX_STRESS_ALLOC (1024 * 128)
 
 void print_kos_stats() {
+#ifdef PLATFORM_DREAMCAST
 	struct mallinfo mi = mallinfo();
-	printf("[KOS Native Heap] Used: %zu KB | Free: %zu KB\n", 
+	printf("[KOS Native Heap] Used: %zu KB | Free: %zu KB\n",
 		   mi.uordblks / 1024, mi.fordblks / 1024);
+#else
+	printf("[Native Heap] stats not available on Linux\n");
+#endif
 }
 
 int main(int argc, char **argv) {
@@ -22,19 +27,19 @@ int main(int argc, char **argv) {
 
 	// 1. Simulate "Hostile" External Reservation
 	printf("===> Reserving %d MB via native malloc()...\n", EXTERNAL_RESERVATION_MB);
-	void *external_ptr = malloc(MEM_MB(EXTERNAL_RESERVATION_MB));
+	void *external_ptr = malloc(RAMCAST_MB(EXTERNAL_RESERVATION_MB));
 	if (!external_ptr) {
 		printf("FAILED: Could not reserve external memory!\n");
 		return -1;
 	}
 
-	memset(external_ptr, 0xAA, MEM_MB(EXTERNAL_RESERVATION_MB));
+	memset(external_ptr, 0xAA, RAMCAST_MB(EXTERNAL_RESERVATION_MB));
 	print_kos_stats();
 
 	// 2. Init ramcast AFTER external reservation
 	printf("===> Initializing ramcast...\n");
 	Mem_Init(0);
-	Mem_InitManagedHeap(MEM_MB(8));
+	Mem_InitManagedHeap(RAMCAST_MB(8));
 	Mem_Stats();
 
 	// 3. Stress Test with Random Allocations

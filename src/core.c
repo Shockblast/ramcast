@@ -2,21 +2,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include <malloc.h>
-#include <ramcast.h>
-#include "ramcast_internal.h"
+#include <ramcast/ramcast.h>
+#include "platform/platform.h"
 
 /* Global Shared State Definitions */
-uint8_t *mem_pool = NULL;
-size_t mem_pool_total = 0;
-uint8_t *mem_current_floor = NULL;
-struct mem_island_s *island_head = NULL;
-struct mem_island_s *island_tail = NULL;
-mem_block_t *fast_head = NULL;
-uint8_t *managed_heap_end = NULL;
-int in_mem_check = 0;
+uint8_t *ramcast_pool = NULL;
+size_t ramcast_pool_total = 0;
+uint8_t *ramcast_current_floor = NULL;
+struct ramcast_island_s *ramcast_island_head = NULL;
+struct ramcast_island_s *ramcast_island_tail = NULL;
+ramcast_block_t *ramcast_fast_head = NULL;
+uint8_t *ramcast_managed_heap_end = NULL;
+int ramcast_in_mem_check = 0;
 void (*ramcast_print_func)(const char *, ...) = NULL;
 
-#ifdef PLATFORM_PC
+#ifdef PLATFORM_LINUX
 pthread_mutex_t managed_mutex;
 #else
 int ram_irq_depth = 0;
@@ -28,38 +28,38 @@ void Mem_SetPrintFunc(void (*func)(const char *, ...)) {
 }
 
 /* Configuration Globals */
-size_t ramcast_stack_margin = RC_CONFIG_DEFAULT_STACK_MARGIN;
+size_t ramcast_stack_margin = RAMCAST_DEFAULT_STACK_MARGIN;
 
 void Mem_SetStackSafetyMargin(size_t size) {
-	if (mem_pool) {
+	if (ramcast_pool) {
 		RAMCAST_LOG("ramcast: Warning - Mem_SetStackSafetyMargin called after initialization. Ignored.\n");
 		return;
 	}
 	ramcast_stack_margin = size;
 }
 
-MEM_ATTR_COLD void Mem_Init(size_t initial_size) {
+RAMCAST_ATTR_COLD void Mem_Init(size_t initial_size) {
 	uintptr_t audit_start;
 	size_t audit_size;
 	
-	if (mem_pool) return;
+	if (ramcast_pool) return;
 
 	/* Perform memory scavenger audit with configured stack margin and requested size */
-	ram_audit(&audit_start, &audit_size, ramcast_stack_margin, initial_size);
+	ramcast_audit(&audit_start, &audit_size, ramcast_stack_margin, initial_size);
 	
-	if (MEM_UNLIKELY(audit_size == 0)) {
+	if (RAMCAST_UNLIKELY(audit_size == 0)) {
 		RAMCAST_ERROR(1, "Mem_Init: Audit failed. No memory available!\n");
 		return;
 	}
 
 	/* Audit provides a aligned start address */
-	mem_pool = (uint8_t *)audit_start;
-	mem_pool_total = audit_size;
-	mem_current_floor = mem_pool;
-	island_head = NULL;
-	island_tail = NULL;
+	ramcast_pool = (uint8_t *)audit_start;
+	ramcast_pool_total = audit_size;
+	ramcast_current_floor = ramcast_pool;
+	ramcast_island_head = NULL;
+	ramcast_island_tail = NULL;
 
-#ifndef PLATFORM_PC
+#ifdef PLATFORM_DREAMCAST
 	/* Do NOT touch QACR0/QACR1 here — Mem_Init does not use Store Queues.
 	 *
 	 * Every SQ operation in ramcast (ZeroSQ, CopySQ, CopyVRAM, Set32,
@@ -76,98 +76,90 @@ MEM_ATTR_COLD void Mem_Init(size_t initial_size) {
 #endif
 
 	RAMCAST_LOG("[RAMCAST] Initializing heap (%u MB)... Canary: %s\n", 
-		(unsigned int)(mem_pool_total / MEM_MB(1)),
-#if MEM_CANARY_ENABLED
+		(unsigned int)(ramcast_pool_total / RAMCAST_MB(1)),
+#if RAMCAST_CANARY_ENABLED
 		"ENABLED"
 #else
 		"DISABLED"
 #endif
 	);
 
-#ifdef PLATFORM_PC
-	pthread_mutexattr_t attr;
-	pthread_mutexattr_init(&attr);
-	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-	pthread_mutex_init(&managed_mutex, &attr);
-	pthread_mutexattr_destroy(&attr);
+#ifdef PLATFORM_LINUX
+	platform_mutex_init();
 #endif
 }
 
-MEM_ATTR_COLD void Mem_InitEx(void *start, size_t size) {
-	if (mem_pool) return;
+RAMCAST_ATTR_COLD void Mem_InitEx(void *start, size_t size) {
+	if (ramcast_pool) return;
 
-	if (MEM_UNLIKELY(!start || size < MEM_KB(64))) {
+	if (RAMCAST_UNLIKELY(!start || size < RAMCAST_KB(64))) {
 		RAMCAST_ERROR(1, "Mem_InitEx: Invalid pool (start=%p, size=%zu)\n",
 		              (void *)start, size);
 		return;
 	}
 
-	mem_pool = (uint8_t *)start;
-	mem_pool_total = size;
-	mem_current_floor = mem_pool;
-	island_head = NULL;
-	island_tail = NULL;
+	ramcast_pool = (uint8_t *)start;
+	ramcast_pool_total = size;
+	ramcast_current_floor = ramcast_pool;
+	ramcast_island_head = NULL;
+	ramcast_island_tail = NULL;
 
 	RAMCAST_LOG("[RAMCAST] Initializing via Mem_InitEx (%s @ %p)... Canary: %s\n", 
-		mem_format_size(size),
+		ramcast_format_size(size),
 		(void *)start,
-#if MEM_CANARY_ENABLED
+#if RAMCAST_CANARY_ENABLED
 		"ENABLED"
 #else
 		"DISABLED"
 #endif
 	);
 
-#ifdef PLATFORM_PC
-	pthread_mutexattr_t attr;
-	pthread_mutexattr_init(&attr);
-	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-	pthread_mutex_init(&managed_mutex, &attr);
-	pthread_mutexattr_destroy(&attr);
+#ifdef PLATFORM_LINUX
+	platform_mutex_init();
 #endif
 }
 
-MEM_ATTR_COLD void Mem_InitManagedHeap(size_t size) {
-	if (MEM_UNLIKELY(!mem_pool)) Mem_Init(0);
-	if (fast_head) return; /* Already initialized */
+RAMCAST_ATTR_COLD void Mem_InitManagedHeap(size_t size) {
+	if (RAMCAST_UNLIKELY(!ramcast_pool)) Mem_Init(0);
+	if (ramcast_fast_head) return; /* Already initialized */
 
-	if (size == 0) size = DEFAULT_SYSTEM_HEAP_SIZE;
+	if (size == 0) size = RAMCAST_DEFAULT_SYSTEM_HEAP_SIZE;
 
 	/* Create the default 'System' island for managed heap allocations (RC_TAG_NONE) */
-	mem_island_t sys = Mem_CreateIsland("System", size, RC_TAG_NONE, ISL_STATIC);
-	if (MEM_LIKELY(sys)) {
+	ramcast_island_t sys = Mem_CreateIsland("System", size, RC_TAG_NONE, ISL_STATIC);
+	if (RAMCAST_LIKELY(sys)) {
 		sys->strategy = MEM_STRATEGY_MANAGED;
 		
-		/* Initialize the 'fast_head' managed heap within this island */
-		fast_head = (mem_block_t *)sys->base;
-		managed_heap_end = (uint8_t *)fast_head + sys->size;
-		memset(fast_head, 0, sizeof(mem_block_t));
-		fast_head->size = sys->size - sizeof(mem_block_t);
-		fast_head->free = 1;
-		fast_head->magic = MEM_BLOCK_MAGIC;
-		fast_head->sentinel = MEM_BLOCK_SENTINEL;
+		/* Initialize the 'ramcast_fast_head' managed heap within this island */
+		ramcast_fast_head = (ramcast_block_t *)sys->base;
+		ramcast_managed_heap_end = (uint8_t *)ramcast_fast_head + sys->size;
+		memset(ramcast_fast_head, 0, sizeof(ramcast_block_t));
+		ramcast_fast_head->size = sys->size - sizeof(ramcast_block_t);
+		ramcast_fast_head->free = 1;
+		ramcast_fast_head->magic = RAMCAST_BLOCK_MAGIC;
+		ramcast_fast_head->sentinel = RAMCAST_BLOCK_SENTINEL;
 		
 		RAMCAST_LOG("ramcast: 'System' island (%s) initialized for managed heap.\n", 
-				   mem_format_size(size));
+				   ramcast_format_size(size));
 	}
 }
 
 /* Optimized Memory Operations Wrappers */
-void *MEM_ATTR_HOT Mem_Set(void *dest, int val, size_t size) {
-	if (MEM_UNLIKELY(!dest)) return NULL;
-	mem_set_fast(dest, val, size);
+void *RAMCAST_ATTR_HOT Mem_Set(void *dest, int val, size_t size) {
+	if (RAMCAST_UNLIKELY(!dest)) return NULL;
+	ramcast_mem_set_fast(dest, val, size);
 	return dest;
 }
 
-void *MEM_ATTR_HOT Mem_Copy(void *dest, const void *src, size_t size) {
-	if (MEM_UNLIKELY(!dest || !src)) return dest;
-	mem_copy_fast(dest, src, size);
+void *RAMCAST_ATTR_HOT Mem_Copy(void *dest, const void *src, size_t size) {
+	if (RAMCAST_UNLIKELY(!dest || !src)) return dest;
+	ramcast_mem_copy_fast(dest, src, size);
 	return dest;
 }
 
-void *MEM_ATTR_HOT Mem_Move(void *dest, const void *src, size_t size) {
-	if (MEM_UNLIKELY(!dest || !src)) return dest;
-#if defined(WITH_SH4ZAM)
+void *RAMCAST_ATTR_HOT Mem_Move(void *dest, const void *src, size_t size) {
+	if (RAMCAST_UNLIKELY(!dest || !src)) return dest;
+#if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
 	shz_memmove(dest, src, size);
 #elif defined(WITH_LIBFASTMEM)
 	extern void memmove_fast(void *dest, const void *src, size_t size);
@@ -182,15 +174,15 @@ void *MEM_ATTR_HOT Mem_Move(void *dest, const void *src, size_t size) {
  * Pure-assembly SQ flush — immune to GCC SH-4 literal pool misplacement bug.
  * Defined in src/sh4/core.S.
  */
-#ifndef PLATFORM_PC
+#ifdef PLATFORM_DREAMCAST
 extern void ram_sq_flush_real(const void *addr);
 #else
 #define ram_sq_flush_real(addr) ((void)(addr))
 #endif
 
-void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
+void RAMCAST_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 	/* Requirements check */
-	if (MEM_UNLIKELY(!dest || (size & 31) || ((uintptr_t)dest & 31))) {
+	if (RAMCAST_UNLIKELY(!dest || (size & 31) || ((uintptr_t)dest & 31))) {
 		Mem_Zero(dest, size);
 		return;
 	}
@@ -200,13 +192,13 @@ void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 	Mem_Zero(dest, size);
 #else
 	/* Real Hardware: Use Store Queues */
-	uint32_t old_qacr0 = SH4_QACR0;
-	uint32_t old_qacr1 = SH4_QACR1;
+	uint32_t old_qacr0 = RAMCAST_QACR0;
+	uint32_t old_qacr1 = RAMCAST_QACR1;
 
-	SH4_QACR0 = SH4_QACR_AREA_RAM;
-	SH4_QACR1 = SH4_QACR_AREA_RAM;
+	RAMCAST_QACR0 = RAMCAST_QACR_AREA_RAM;
+	RAMCAST_QACR1 = RAMCAST_QACR_AREA_RAM;
 
-	volatile uint32_t *d = (volatile uint32_t *)SH4_SQ0;
+	volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
 	size_t count = size >> 5;
 
 	/* Setup SQ for zeroing - 8 x 32-bit zeros */
@@ -220,29 +212,29 @@ void MEM_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 	}
 	
 	/* Memory barrier to ensure SQ is finished BEFORE restoring QACR */
-	MEM_BARRIER();
+	RAMCAST_BARRIER();
 
 	/* Invalidate destination cache lines — SQ bypasses cache, so stale
 	 * cached data would be seen by the CPU on reads. */
 	ram_cache_inval(dest, size);
 
-	SH4_QACR0 = old_qacr0;
-	SH4_QACR1 = old_qacr1;
+	RAMCAST_QACR0 = old_qacr0;
+	RAMCAST_QACR1 = old_qacr1;
 #endif
 }
 
-void * MEM_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
+void * RAMCAST_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 	/* Hardware acceleration if 32-byte aligned */
 #ifdef RAMCAST_USE_SQ
 	size_t size = count * 4;
 	if (count >= 8 && ((uintptr_t)dest & 31) == 0) {
-		uint32_t old_qacr0 = SH4_QACR0;
-		uint32_t old_qacr1 = SH4_QACR1;
+		uint32_t old_qacr0 = RAMCAST_QACR0;
+		uint32_t old_qacr1 = RAMCAST_QACR1;
 
-		SH4_QACR0 = SH4_QACR_AREA_RAM;
-		SH4_QACR1 = SH4_QACR_AREA_RAM;
+		RAMCAST_QACR0 = RAMCAST_QACR_AREA_RAM;
+		RAMCAST_QACR1 = RAMCAST_QACR_AREA_RAM;
 
-		volatile uint32_t *d = (volatile uint32_t *)SH4_SQ0;
+		volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
 		size_t sq_count = size >> 5;
 
 		/* Setup SQ with the 32-bit value */
@@ -257,13 +249,13 @@ void * MEM_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 		}
 		
 		/* Memory barrier */
-		MEM_BARRIER();
+		RAMCAST_BARRIER();
 
 		/* Invalidate SQ-written region — SQ bypasses cache */
 		ram_cache_inval(sq_start, (size_t)(ptr - (uint8_t *)sq_start));
 
-		SH4_QACR0 = old_qacr0;
-		SH4_QACR1 = old_qacr1;
+		RAMCAST_QACR0 = old_qacr0;
+		RAMCAST_QACR1 = old_qacr1;
 
 		/* Handle remainder */
 		dest = ptr;
@@ -279,7 +271,7 @@ void * MEM_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 	return dest;
 }
 
-void *MEM_ATTR_HOT Mem_Set16(void *dest, uint16_t val, size_t count) {
+void *RAMCAST_ATTR_HOT Mem_Set16(void *dest, uint16_t val, size_t count) {
 	uintptr_t addr = (uintptr_t)dest;
 	
 	/* Optimization: If aligned and enough count, pack to 32-bit and use Mem_Set32 */
@@ -309,21 +301,21 @@ void *MEM_ATTR_HOT Mem_Set16(void *dest, uint16_t val, size_t count) {
 	return dest;
 }
 
-void *MEM_ATTR_HOT Mem_Set8(void *dest, uint8_t val, size_t count) {
+void *RAMCAST_ATTR_HOT Mem_Set8(void *dest, uint8_t val, size_t count) {
 	return Mem_Set(dest, (int)val, count);
 }
 
-void MEM_ATTR_HOT Mem_EraseTag(int tag) {
+void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 	if (tag == RC_TAG_NONE) return;
 	RAMCAST_LOCK();
 
 	/* 1. Wipe and Free in Managed Heap — collect then free (avoids O(n²)) */
-	void *ptrs[MEM_FREETAG_MAX_BATCH];
-	size_t sizes[MEM_FREETAG_MAX_BATCH];
+	void *ptrs[RAMCAST_FREETAG_MAX_BATCH];
+	size_t sizes[RAMCAST_FREETAG_MAX_BATCH];
 	int count = 0;
 
-	mem_block_t *curr = fast_head;
-	while (curr && count < MEM_FREETAG_MAX_BATCH) {
+	ramcast_block_t *curr = ramcast_fast_head;
+	while (curr && count < RAMCAST_FREETAG_MAX_BATCH) {
 		if (!curr->free && curr->tag == tag) {
 			ptrs[count] = curr + 1;
 			sizes[count] = curr->size;
@@ -334,20 +326,20 @@ void MEM_ATTR_HOT Mem_EraseTag(int tag) {
 
 	for (int i = 0; i < count; i++) {
 		size_t wipe_size = sizes[i];
-#if MEM_CANARY_ENABLED
-		if (wipe_size >= MEM_CANARY_SIZE) wipe_size -= MEM_CANARY_SIZE;
+#if RAMCAST_CANARY_ENABLED
+		if (wipe_size >= RAMCAST_CANARY_SIZE) wipe_size -= RAMCAST_CANARY_SIZE;
 #endif
 		Mem_ZeroSQ(ptrs[i], wipe_size);
-		mem_free_locked(ptrs[i]);
+		ramcast_free_locked(ptrs[i]);
 	}
 
-	if (count >= MEM_FREETAG_MAX_BATCH)
-		RAMCAST_LOG("[RAMCAST WARN] Mem_EraseTag(%d): hit batch limit (%d)\n", tag, MEM_FREETAG_MAX_BATCH);
+	if (count >= RAMCAST_FREETAG_MAX_BATCH)
+		RAMCAST_LOG("[RAMCAST WARN] Mem_EraseTag(%d): hit batch limit (%d)\n", tag, RAMCAST_FREETAG_MAX_BATCH);
 
 	/* 2. Wipe and Reset Islands with this tag */
-	struct mem_island_s *isl = island_head;
+	struct ramcast_island_s *isl = ramcast_island_head;
 	while (isl) {
-		if (isl->tag == tag && isl->magic == MEM_ISLAND_MAGIC) {
+		if (isl->tag == tag && isl->magic == RAMCAST_ISLAND_MAGIC) {
 			Mem_EraseIsland(isl);
 		}
 		isl = isl->next;
@@ -355,9 +347,9 @@ void MEM_ATTR_HOT Mem_EraseTag(int tag) {
 	RAMCAST_UNLOCK();
 }
 
-void MEM_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {
+void RAMCAST_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {
 	/* Requirements check */
-	if (MEM_UNLIKELY(!dest || !src || (size & 31) || 
+	if (RAMCAST_UNLIKELY(!dest || !src || (size & 31) || 
 	                ((uintptr_t)dest & 31) || ((uintptr_t)src & 31))) {
 		Mem_Copy(dest, src, size);
 		return;
@@ -368,13 +360,13 @@ void MEM_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {
 	Mem_Copy(dest, src, size);
 #else
 	/* Real Hardware: Store Queue Burst */
-	uint32_t old_qacr0 = SH4_QACR0;
-	uint32_t old_qacr1 = SH4_QACR1;
+	uint32_t old_qacr0 = RAMCAST_QACR0;
+	uint32_t old_qacr1 = RAMCAST_QACR1;
 
-	SH4_QACR0 = SH4_QACR_AREA_RAM;
-	SH4_QACR1 = SH4_QACR_AREA_RAM;
+	RAMCAST_QACR0 = RAMCAST_QACR_AREA_RAM;
+	RAMCAST_QACR1 = RAMCAST_QACR_AREA_RAM;
 
-	volatile uint32_t *d = (volatile uint32_t *)SH4_SQ0;
+	volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
 	const uint32_t *s = (const uint32_t *)src;
 	size_t count = size >> 5;
 
@@ -394,19 +386,19 @@ void MEM_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {
 		s += 8;
 	}
 	/* Memory barrier ensures SQ finishes before restoring QACR */
-	MEM_BARRIER();
+	RAMCAST_BARRIER();
 
 	/* Invalidate destination — SQ bypasses cache, CPU would see stale data */
 	ram_cache_inval(dest, size);
 
-	SH4_QACR0 = old_qacr0;
-	SH4_QACR1 = old_qacr1;
+	RAMCAST_QACR0 = old_qacr0;
+	RAMCAST_QACR1 = old_qacr1;
 #endif
 }
 
-void MEM_ATTR_HOT Mem_CopyVRAM(void *dest, const void *src, size_t size) {
+void RAMCAST_ATTR_HOT Mem_CopyVRAM(void *dest, const void *src, size_t size) {
 	/* Requirements check */
-	if (MEM_UNLIKELY(!dest || !src || (size & 31) || 
+	if (RAMCAST_UNLIKELY(!dest || !src || (size & 31) || 
 	                ((uintptr_t)dest & 31) || ((uintptr_t)src & 31))) {
 		Mem_Copy(dest, src, size);
 		return;
@@ -417,15 +409,15 @@ void MEM_ATTR_HOT Mem_CopyVRAM(void *dest, const void *src, size_t size) {
 	Mem_Copy(dest, src, size);
 #else
 	/* Real Hardware: Store Queue Burst to VRAM (Area 4) */
-	uint32_t old_qacr0 = SH4_QACR0;
-	uint32_t old_qacr1 = SH4_QACR1;
+	uint32_t old_qacr0 = RAMCAST_QACR0;
+	uint32_t old_qacr1 = RAMCAST_QACR1;
 
 	/* Map SQs to the area of the destination address (usually Area 4) */
 	uint32_t area_bits = ((((uint32_t)dest) >> 26) << 2) & 0x1c;
-	SH4_QACR0 = area_bits;
-	SH4_QACR1 = area_bits;
+	RAMCAST_QACR0 = area_bits;
+	RAMCAST_QACR1 = area_bits;
 
-	volatile uint32_t *d = (volatile uint32_t *)SH4_SQ0;
+	volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
 	const uint32_t *s = (const uint32_t *)src;
 	size_t count = size >> 5;
 
@@ -446,10 +438,10 @@ void MEM_ATTR_HOT Mem_CopyVRAM(void *dest, const void *src, size_t size) {
 	}
 	
 	/* Ensure all SQ writes are finished BEFORE restoring QACR */
-	MEM_BARRIER();
+	RAMCAST_BARRIER();
 
-	SH4_QACR0 = old_qacr0;
-	SH4_QACR1 = old_qacr1;
+	RAMCAST_QACR0 = old_qacr0;
+	RAMCAST_QACR1 = old_qacr1;
 #endif
 }
 
@@ -460,7 +452,7 @@ void Mem_Upload8to16(
 	int dest_stride,
 	const uint16_t *lut_rgb565
 ) {
-	if (MEM_UNLIKELY(!vram_dest || !src_8bpp || !lut_rgb565)) return;
+	if (RAMCAST_UNLIKELY(!vram_dest || !src_8bpp || !lut_rgb565)) return;
 
 #ifndef RAMCAST_USE_SQ
 	/* Emulator Mode: Simple slow fallback */
@@ -473,15 +465,15 @@ void Mem_Upload8to16(
 	}
 #else
 	/* Real Hardware: Optimized 8bpp to RGB565 SQ Upload with Stride Support */
-	uint32_t old_qacr0 = SH4_QACR0;
-	uint32_t old_qacr1 = SH4_QACR1;
+	uint32_t old_qacr0 = RAMCAST_QACR0;
+	uint32_t old_qacr1 = RAMCAST_QACR1;
 
 	/* Map SQs to the area of the destination address (Area 4) */
 	uint32_t area_bits = ((((uint32_t)vram_dest) >> 26) << 2) & 0x1c;
-	SH4_QACR0 = area_bits;
-	SH4_QACR1 = area_bits;
+	RAMCAST_QACR0 = area_bits;
+	RAMCAST_QACR1 = area_bits;
 
-	volatile uint32_t *sq_base = (volatile uint32_t *)SH4_SQ0;
+	volatile uint32_t *sq_base = (volatile uint32_t *)RAMCAST_SQ0;
 	uint32_t dest_addr_base = (uint32_t)vram_dest;
 
 	for (int y = 0; y < height; y++) {
@@ -522,8 +514,8 @@ void Mem_Upload8to16(
 	}
 	
 	/* Final flush and restoration */
-	MEM_BARRIER();
-	SH4_QACR0 = old_qacr0;
-	SH4_QACR1 = old_qacr1;
+	RAMCAST_BARRIER();
+	RAMCAST_QACR0 = old_qacr0;
+	RAMCAST_QACR1 = old_qacr1;
 #endif
 }

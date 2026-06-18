@@ -1,5 +1,5 @@
 #include <stdio.h>
-#include <ramcast.h>
+#include <ramcast/ramcast.h>
 
 void test_asset_loading() {
     printf("--- Testing Asset Deduplication ---\n");
@@ -43,7 +43,7 @@ void test_asset_loading() {
 
 int main() {
     Mem_Init(0);
-    Mem_InitManagedHeap(MEM_MB(2));
+    Mem_InitManagedHeap(RAMCAST_MB(2));
     Asset_Init();
 
     printf("========== ramcast Dynamic Asset Pool Test ==========\n");

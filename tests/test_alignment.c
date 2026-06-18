@@ -1,8 +1,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <assert.h>
-#include <ramcast.h>
-#include "../src/ramcast_internal.h"
+#include <ramcast/ramcast.h>
 
 /* Alignment test for SH-4 cache line efficiency */
 void test_alignment() {
@@ -43,7 +42,7 @@ void test_alignment() {
 
 int main() {
 	Mem_Init(0);
-	Mem_InitManagedHeap(MEM_KB(512)); /* Enough for alignment tests */
+	Mem_InitManagedHeap(RAMCAST_KB(512)); /* Enough for alignment tests */
 	printf("========== ramcast Alignment Tests ==========\n");
 	test_alignment();
 	printf("============================================\n");
