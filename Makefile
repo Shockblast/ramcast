@@ -345,17 +345,22 @@ ifdef KOS_AVAILABLE
 KOS_ADDONS_DIR ?= $(KOS_BASE)/addons
 
 install_dreamcast: $(TARGET_HW)
-	@echo "====> Installing to $(KOS_ADDONS_DIR)..."
+	@echo "====> Installing ramcast (Dreamcast) to $(KOS_ADDONS_DIR)..."
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/dreamcast
-	$(Q)cp -r $(INC_DIR)/ramcast $(KOS_ADDONS_DIR)/include/
+	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include/ramcast
+	$(Q)cp $(INC_DIR)/ramcast/ramcast.h $(INC_DIR)/ramcast/memory.h $(INC_DIR)/ramcast/asset.h \
+	      $(KOS_ADDONS_DIR)/include/ramcast/
 	$(Q)cp $(TARGET_HW) $(KOS_ADDONS_DIR)/lib/dreamcast/
-	@echo "Installed ramcast in $(KOS_ADDONS_DIR)!"
+	@echo "Installed! Library + public headers."
 
 uninstall_dreamcast:
-	@echo "====> Uninstalling ramcast from KOS..."
-	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast*.a
-	$(Q)rm -rf $(KOS_ADDONS_DIR)/include/ramcast
-	@echo "Uninstalled."
+	@echo "====> Uninstalling ramcast (Dreamcast) from $(KOS_ADDONS_DIR)..."
+	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast.a
+	$(Q)rm -f $(KOS_ADDONS_DIR)/include/ramcast/ramcast.h
+	$(Q)rm -f $(KOS_ADDONS_DIR)/include/ramcast/memory.h
+	$(Q)rm -f $(KOS_ADDONS_DIR)/include/ramcast/asset.h
+	$(Q)rmdir $(KOS_ADDONS_DIR)/include/ramcast 2>/dev/null || true
+	@echo "Uninstalled! Library + public headers removed."
 
 else
 
@@ -372,34 +377,41 @@ INSTALL_PC_LIB_DIR ?= /usr/local/lib
 INSTALL_PC_INC_DIR ?= /usr/local/include
 
 install_linux: $(TARGET_PC)
-	@echo "====> Installing Linux library to $(INSTALL_PC_LIB_DIR)..."
+	@echo "====> Installing ramcast (Linux 64-bit) to $(INSTALL_PC_LIB_DIR)..."
 	$(Q)mkdir -p $(INSTALL_PC_LIB_DIR) $(INSTALL_PC_INC_DIR)/ramcast
 	$(Q)cp $(TARGET_PC) $(INSTALL_PC_LIB_DIR)/libramcast.a
-	$(Q)cp -r $(INC_DIR)/ramcast $(INSTALL_PC_INC_DIR)/
-	@echo "Installed ramcast Linux library in $(INSTALL_PC_LIB_DIR)!"
+	$(Q)cp $(INC_DIR)/ramcast/ramcast.h $(INC_DIR)/ramcast/memory.h $(INC_DIR)/ramcast/asset.h \
+	      $(INSTALL_PC_INC_DIR)/ramcast/
+	@echo "Installed! Library + public headers."
 
 uninstall_linux:
-	@echo "====> Uninstalling ramcast Linux library..."
-	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast*.a
-	$(Q)rm -rf $(INSTALL_PC_INC_DIR)/ramcast
-	@echo "Uninstalled."
+	@echo "====> Uninstalling ramcast (Linux 64-bit) from $(INSTALL_PC_LIB_DIR)..."
+	@echo "  Note: Headers are shared with 32-bit. Use 'uninstall_all' to remove everything."
+	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast.a
+	@echo "Removed library. (Headers still in place.)"
 
 install_linux32: $(TARGET_PC32)
-	@echo "====> Installing Linux 32-bit library to $(INSTALL_PC_LIB_DIR)..."
+	@echo "====> Installing ramcast (Linux 32-bit) to $(INSTALL_PC_LIB_DIR)..."
 	$(Q)mkdir -p $(INSTALL_PC_LIB_DIR) $(INSTALL_PC_INC_DIR)/ramcast
 	$(Q)cp $(TARGET_PC32) $(INSTALL_PC_LIB_DIR)/libramcast32.a
-	$(Q)cp -r $(INC_DIR)/ramcast $(INSTALL_PC_INC_DIR)/
-	@echo "Installed ramcast Linux 32-bit library in $(INSTALL_PC_LIB_DIR)!"
+	$(Q)cp $(INC_DIR)/ramcast/ramcast.h $(INC_DIR)/ramcast/memory.h $(INC_DIR)/ramcast/asset.h \
+	      $(INSTALL_PC_INC_DIR)/ramcast/
+	@echo "Installed! Library + public headers."
 
 uninstall_linux32:
-	@echo "====> Uninstalling ramcast Linux 32-bit library..."
+	@echo "====> Uninstalling ramcast (Linux 32-bit) from $(INSTALL_PC_LIB_DIR)..."
+	@echo "  Note: Headers are shared with 64-bit. Use 'uninstall_all' to remove everything."
 	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast32.a
-	$(Q)rm -rf $(INSTALL_PC_INC_DIR)/ramcast
-	@echo "Uninstalled."
+	@echo "Removed library. (Headers still in place.)"
 
 install_all: install_dreamcast install_linux install_linux32
 
 uninstall_all: uninstall_dreamcast uninstall_linux uninstall_linux32
+	$(Q)rm -f $(INSTALL_PC_INC_DIR)/ramcast/ramcast.h
+	$(Q)rm -f $(INSTALL_PC_INC_DIR)/ramcast/memory.h
+	$(Q)rm -f $(INSTALL_PC_INC_DIR)/ramcast/asset.h
+	$(Q)rmdir $(INSTALL_PC_INC_DIR)/ramcast 2>/dev/null || true
+	@echo "Linux headers removed."
 
 install: install_all
 

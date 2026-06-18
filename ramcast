@@ -32,12 +32,14 @@ Commands:
   pc32             Build PC 32-bit library (libramcast_pc32.a)
   example          Build DC example (bin/dreamcast/demo.elf)
   all              Build DC library + tests + example, then PC lib
-  install          Build all and install (DC + PC) in container
-  install-dc       Build and install DC library in KOS addons
-  install-pc       Install PC library system-wide (/usr/local)
-  uninstall        Remove all installed files (DC + PC)
-  uninstall-dc     Remove DC library from KOS addons
-  uninstall-pc     Remove PC library from /usr/local
+  install          Build all and install (DC + Linux) in container
+  install-dreamcast  Build and install Dreamcast library in KOS addons
+  install-linux      Install Linux 64-bit library system-wide (/usr/local)
+  install-linux32    Install Linux 32-bit library system-wide (/usr/local)
+  uninstall        Remove all installed files (DC + Linux)
+  uninstall-dreamcast  Remove Dreamcast library from KOS addons
+  uninstall-linux      Remove Linux 64-bit library from /usr/local
+  uninstall-linux32    Remove Linux 32-bit library from /usr/local
   run [file.elf]   Run ELF in Flycast emulator
   clean            Remove all build artifacts
   check            Verify toolchain requirements
@@ -131,39 +133,51 @@ task_all() {
 }
 
 task_install() {
-	print_header "Installing ramcast (DC + PC)..."
+	print_header "Installing ramcast (Dreamcast + Linux)..."
 	run_make install
 	print_header "Installation complete!"
 }
 
-task_install_dc() {
-	print_header "Installing DC library in KOS addons..."
+task_install_dreamcast() {
+	print_header "Installing Dreamcast library in KOS addons..."
 	run_make install_dreamcast
-	print_header "DC installation complete!"
+	print_header "Dreamcast installation complete!"
 }
 
-task_install_pc() {
-	print_header "Installing PC library system-wide..."
+task_install_linux() {
+	print_header "Installing Linux 64-bit library system-wide..."
 	run_make install_linux
-	print_header "PC installation complete!"
+	print_header "Linux 64-bit installation complete!"
+}
+
+task_install_linux32() {
+	print_header "Installing Linux 32-bit library system-wide..."
+	run_make install_linux32
+	print_header "Linux 32-bit installation complete!"
 }
 
 task_uninstall() {
-	print_header "Uninstalling ramcast (DC + PC)..."
+	print_header "Uninstalling ramcast (Dreamcast + Linux)..."
 	run_make uninstall
 	print_header "Uninstall complete!"
 }
 
-task_uninstall_dc() {
-	print_header "Uninstalling DC library from KOS addons..."
+task_uninstall_dreamcast() {
+	print_header "Uninstalling Dreamcast library from KOS addons..."
 	run_make uninstall_dreamcast
-	print_header "DC uninstall complete!"
+	print_header "Dreamcast uninstall complete!"
 }
 
-task_uninstall_pc() {
-	print_header "Uninstalling PC library from system..."
+task_uninstall_linux() {
+	print_header "Uninstalling Linux 64-bit library from system..."
 	run_make uninstall_linux
-	print_header "PC uninstall complete!"
+	print_header "Linux 64-bit uninstall complete!"
+}
+
+task_uninstall_linux32() {
+	print_header "Uninstalling Linux 32-bit library from system..."
+	run_make uninstall_linux32
+	print_header "Linux 32-bit uninstall complete!"
 }
 
 task_clean() {
@@ -213,11 +227,13 @@ case "$CMD" in
 	pc32)    task_pc32 ;;
 	all)     task_all ;;
 	install)      task_install ;;
-	install-dc)   task_install_dc ;;
-	install-pc)   task_install_pc ;;
+	install-dreamcast)   task_install_dreamcast ;;
+	install-linux)   task_install_linux ;;
+	install-linux32) task_install_linux32 ;;
 	uninstall)    task_uninstall ;;
-	uninstall-dc) task_uninstall_dc ;;
-	uninstall-pc) task_uninstall_pc ;;
+	uninstall-dreamcast) task_uninstall_dreamcast ;;
+	uninstall-linux) task_uninstall_linux ;;
+	uninstall-linux32) task_uninstall_linux32 ;;
 	clean)     task_clean ;;
 	check)    task_check ;;
 	run)     task_run "$RUN_ELF" ;;
