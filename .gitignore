@@ -42,7 +42,7 @@
 # Explicit Ignores (Double Safety)
 # ----------------------------------------------------
 build/
-elf/
+bin/
 *.o
 *.a
 *.elf

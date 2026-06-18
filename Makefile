@@ -5,6 +5,14 @@
 # Default target: PC library (no KOS toolchain needed)
 .DEFAULT_GOAL := pc
 
+# Default directories (overridden by config.mk or command line)
+ifeq ($(origin BIN_DIR),undefined)
+  BIN_DIR := bin
+endif
+ifeq ($(origin LIB_DIR),undefined)
+  LIB_DIR := lib
+endif
+
 # Config (user overrides via config.mk, fallback to example)
 -include config.mk
 ifeq ($(origin config.mk),undefined)
@@ -40,8 +48,6 @@ else
 endif
 
 # Directories
-BIN_DIR   := elf
-LIB_DIR   := lib
 BUILD_HW   := $(BUILD_DIR)/hw
 BUILD_PC   := $(BUILD_DIR)/pc
 BUILD_PC32 := $(BUILD_DIR)/pc32
@@ -67,14 +73,26 @@ DC_TEST_SRCS := tests/dreamcast/test_sq_bench.c \
 # PC-compatible test sources (all multiplataforma tests)
 PC_TEST_SRCS := $(TEST_SRCS)
 
-# Library source files
-LIB_C_OBJS := src/core.o \
-				src/island.o \
-				src/managed.o \
-				src/stats.o \
-				src/audit.o \
-				src/entity.o \
-				src/asset.o
+# Library source files - common to all platforms
+LIB_C_OBJS_COMMON := src/core.o \
+                     src/island.o \
+                     src/managed.o \
+                     src/stats.o \
+                     src/audit.o \
+                     src/entity.o \
+                     src/asset.o \
+                     src/platform/dispatch.o
+
+# Platform-specific source files
+LIB_C_OBJS_PLATFORM_DC := src/platform/dreamcast/mem.o \
+                          src/platform/dreamcast/stats.o
+
+LIB_C_OBJS_PLATFORM_LINUX := src/platform/linux/mem.o \
+                             src/platform/linux/mutex.o \
+                             src/platform/linux/stats.o
+
+# Default to Linux (no KOS needed)
+LIB_C_OBJS := $(LIB_C_OBJS_COMMON) $(LIB_C_OBJS_PLATFORM_LINUX)
 
 LIB_ASM_OBJS := src/platform/dreamcast/core.o
 
@@ -98,18 +116,25 @@ else
   SH4ZAM_FLAG := -DWITH_SH4ZAM
 endif
 
-ALL_CFLAGS   := -I$(INC_DIR) $(KOS_CFLAGS) $(CUSTOM_CFLAGS)
+# Memory logging flag (default: no, for lighter library)
+ifeq ($(WITH_MEM_LOGGING),yes)
+  MEM_LOG_FLAG := -DWITH_MEM_LOGGING=1
+else
+  MEM_LOG_FLAG := -DWITH_MEM_LOGGING=0
+endif
+
+ALL_CFLAGS   := -I$(INC_DIR) $(KOS_CFLAGS) $(CUSTOM_CFLAGS) $(MEM_LOG_FLAG)
 HW_CFLAGS    := $(ALL_CFLAGS) -DPLATFORM_DREAMCAST $(HW_SQ_FLAG) $(SH4ZAM_FLAG) $(OPT_CFLAGS)
 TEST_CFLAGS  := $(HW_CFLAGS)
 ALL_LDFLAGS  := $(KOS_LDFLAGS)
 ALL_LIBS     := $(CUSTOM_LIBS) $(KOS_LIBS)
 
 # PC compilation
-PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(OPT_CFLAGS) -Wall
+PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(OPT_CFLAGS) -Wall
 PC_LDFLAGS  := -pthread -L$(LIB_DIR) -lramcast_pc
 
 # PC 32-bit compilation (x86, -m32)
-PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(OPT_CFLAGS) -Wall -m32
+PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(OPT_CFLAGS) -Wall -m32
 PC32_LDFLAGS  := -m32 -pthread -L$(LIB_DIR) -lramcast_pc32
 
 # SH4ZAM assembly object (HW only)
@@ -121,9 +146,14 @@ else
 endif
 
 # Objects
-OBJS_HW    := $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS)) $(addprefix $(BUILD_HW)/,$(LIB_ASM_OBJS)) $(SH4ZAM_ASM_OBJ)
-OBJS_PC    := $(addprefix $(BUILD_PC)/,$(LIB_C_OBJS))
-OBJS_PC32  := $(addprefix $(BUILD_PC32)/,$(LIB_C_OBJS))
+# HW build: common + DC platform + ASM
+OBJS_HW    := $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS_COMMON)) \
+              $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS_PLATFORM_DC)) \
+              $(addprefix $(BUILD_HW)/,$(LIB_ASM_OBJS)) \
+              $(SH4ZAM_ASM_OBJ)
+# PC builds: common + Linux platform
+OBJS_PC    := $(addprefix $(BUILD_PC)/,$(LIB_C_OBJS_COMMON)) $(addprefix $(BUILD_PC)/,$(LIB_C_OBJS_PLATFORM_LINUX))
+OBJS_PC32  := $(addprefix $(BUILD_PC32)/,$(LIB_C_OBJS_COMMON)) $(addprefix $(BUILD_PC32)/,$(LIB_C_OBJS_PLATFORM_LINUX))
 TARGET_HW  := $(LIB_DIR)/libramcast.a
 TARGET_PC  := $(LIB_DIR)/libramcast_pc.a
 TARGET_PC32 := $(LIB_DIR)/libramcast_pc32.a
@@ -203,9 +233,9 @@ endif
 # DC Tests & Demo                                         #
 # ------------------------------------------------------ #
 ifdef KOS_AVAILABLE
-TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/%.elf,$(TEST_SRCS)) \
-             $(patsubst tests/%.c,$(BIN_DIR)/%.elf,$(DC_TEST_SRCS))
-TARGET_EXAMPLE := $(BIN_DIR)/demo.elf
+TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/dreamcast/%.elf,$(TEST_SRCS)) \
+             $(patsubst tests/%.c,$(BIN_DIR)/dreamcast/%.elf,$(DC_TEST_SRCS))
+TARGET_EXAMPLE := $(BIN_DIR)/dreamcast/demo.elf
 
 test: $(TARGET_HW) $(TEST_BINS)
 
@@ -235,7 +265,7 @@ endif
 # ------------------------------------------------------ #
 # PC Tests                                                #
 # ------------------------------------------------------ #
-PC_TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/%_pc,$(PC_TEST_SRCS))
+PC_TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/linux/%_pc,$(PC_TEST_SRCS))
 
 test_pc: $(TARGET_PC) $(PC_TEST_BINS)
 	@echo "====> Running PC tests..."
@@ -252,15 +282,15 @@ test_pc: $(TARGET_PC) $(PC_TEST_BINS)
 		fi; \
 	done
 
-$(BIN_DIR)/%_pc: tests/%.c $(TARGET_PC)
+$(BIN_DIR)/linux/%_pc: tests/%.c $(TARGET_PC)
 	$(call print_cmd,CC[PC_TEST],$<)
-	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)mkdir -p $(dir $@)
 	$(Q)gcc $(PC_CFLAGS) -o $@ $< $(PC_LDFLAGS)
 
 # ------------------------------------------------------ #
 # PC 32-bit Tests                                         #
 # ------------------------------------------------------ #
-PC32_TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/%_pc32,$(PC_TEST_SRCS))
+PC32_TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/linux32/%_pc32,$(PC_TEST_SRCS))
 
 test_pc32: $(TARGET_PC32) $(PC32_TEST_BINS)
 	@echo "====> Running PC 32-bit tests..."
@@ -277,15 +307,15 @@ test_pc32: $(TARGET_PC32) $(PC32_TEST_BINS)
 		fi; \
 	done
 
-$(BIN_DIR)/%_pc32: tests/%.c $(TARGET_PC32)
+$(BIN_DIR)/linux32/%_pc32: tests/%.c $(TARGET_PC32)
 	$(call print_cmd,CC[PC32_TEST],$<)
-	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)mkdir -p $(dir $@)
 	$(Q)gcc $(PC32_CFLAGS) -o $@ $< $(PC32_LDFLAGS)
 
 # ------------------------------------------------------ #
 # PC Demo                                                 #
 # ------------------------------------------------------ #
-DEMO_PC := $(BIN_DIR)/demo_pc
+DEMO_PC := $(BIN_DIR)/linux/demo_pc
 
 demo_pc: $(TARGET_PC) $(DEMO_PC)
 	@echo "====> Running PC demo..."
@@ -293,13 +323,13 @@ demo_pc: $(TARGET_PC) $(DEMO_PC)
 
 $(DEMO_PC): examples/demo.c $(TARGET_PC)
 	$(call print_cmd,CC[PC_DEMO],$<)
-	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)mkdir -p $(dir $@)
 	$(Q)gcc $(PC_CFLAGS) -o $@ $< $(PC_LDFLAGS)
 
 # ------------------------------------------------------ #
 # PC 32-bit Demo                                          #
 # ------------------------------------------------------ #
-DEMO_PC32 := $(BIN_DIR)/demo_pc32
+DEMO_PC32 := $(BIN_DIR)/linux32/demo_pc32
 
 demo_pc32: $(TARGET_PC32) $(DEMO_PC32)
 	@echo "====> Running PC 32-bit demo..."
@@ -307,7 +337,7 @@ demo_pc32: $(TARGET_PC32) $(DEMO_PC32)
 
 $(DEMO_PC32): examples/demo.c $(TARGET_PC32)
 	$(call print_cmd,CC[PC32_DEMO],$<)
-	$(Q)mkdir -p $(BIN_DIR)
+	$(Q)mkdir -p $(dir $@)
 	$(Q)gcc $(PC32_CFLAGS) -o $@ $< $(PC32_LDFLAGS)
 
 # ------------------------------------------------------ #
@@ -387,13 +417,13 @@ check:
 
 config:
 	@echo "=== ramcast Configuration ==="
-	@echo "USE_SQ:     $(if $(filter no,$(USE_SQ)),no,yes)"
-	@echo "DEBUG:      $(DEBUG)"
-	@echo "GUARDS:     $(WITH_GUARDS)"
-	@echo "LOGGING:    $(WITH_MEM_LOGGING)"
-	@echo "PC_M32:     $(PC_M32)"
-	@echo "BUILD_DIR:  $(BUILD_DIR)"
-	@echo "KOS_BASE:   $(KOS_BASE)"
+	@echo "BUILD:          $(BUILD)"
+	@echo "USE_SH4ZAM:     $(USE_SH4ZAM)"
+	@echo "WITH_MEM_LOG:   $(WITH_MEM_LOGGING)"
+	@echo "BUILD_DIR:      $(BUILD_DIR)"
+	@echo "BIN_DIR:        $(BIN_DIR)"
+	@echo "INC_DIR:        $(INC_DIR)"
+	@echo "KOS_BASE:       $(KOS_BASE)"
 
 clean:
 	@echo "====> Cleaning..."

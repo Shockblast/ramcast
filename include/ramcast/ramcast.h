@@ -25,12 +25,16 @@
 #include "entity.h"
 #include "asset.h"
 
-#ifndef RAMCAST_LOG
-#define RAMCAST_LOG(...) do { if (ramcast_print_func) ramcast_print_func(__VA_ARGS__); else RAMCAST_PRINTF(__VA_ARGS__); } while(0)
-#endif
-
-#ifndef RAMCAST_ERROR
-#define RAMCAST_ERROR(level, ...) do { RAMCAST_LOG(__VA_ARGS__); if (level == 1) abort(); } while(0)
+#if WITH_MEM_LOGGING
+#  ifndef RAMCAST_LOG
+#    define RAMCAST_LOG(...) do { if (ramcast_print_func) ramcast_print_func(__VA_ARGS__); else RAMCAST_PRINTF(__VA_ARGS__); } while(0)
+#  endif
+#  ifndef RAMCAST_ERROR
+#    define RAMCAST_ERROR(level, ...) do { RAMCAST_LOG(__VA_ARGS__); if (level == 1) abort(); } while(0)
+#  endif
+#else
+#  define RAMCAST_LOG(...) ((void)0)
+#  define RAMCAST_ERROR(...) ((void)0)
 #endif
 
 void Mem_Stats(void);

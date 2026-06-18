@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <ramcast/ramcast.h>
+#include "platform/platform.h"
 
 #ifdef PLATFORM_DREAMCAST
 #include <arch/arch.h>
@@ -73,7 +74,7 @@ RAMCAST_ATTR_COLD void Mem_Stats(void) {
 			total_transient_used += used;
 		}
 
-		float pct = ramcast_percentage(used, curr->size);
+		float pct __attribute__((unused)) = ramcast_percentage(used, curr->size);
 		RAMCAST_LOG("%-16s [%c]    %-6d %-12s %-12s %5.1f%%\n", 
 				   curr->name[0] ? curr->name : "NONAME",
 				   curr->type == ISL_STATIC ? 'S' : 'T',
@@ -198,7 +199,7 @@ RAMCAST_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
 	ramcast_block_t *block = ramcast_fast_head;
 	while(block) {
 		if (!block->free && block->tag == tag && block->size >= min_size) {
-			uint8_t *data = (uint8_t *)(block + 1);
+			uint8_t *data __attribute__((unused)) = (uint8_t *)(block + 1);
 			RAMCAST_LOG("  %p: %zu bytes | ", (void *)data, block->size);
 			for (int i = 0; i < 8 && i < block->size; i++) RAMCAST_LOG("%02x ", data[i]);
 			RAMCAST_LOG("\n");
@@ -209,74 +210,7 @@ RAMCAST_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
 }
 
 RAMCAST_ATTR_COLD void Mem_DumpMap(void) {
-#ifdef PLATFORM_DREAMCAST
-	const int SECTORS_PER_LINE = 8;
-	const size_t SECTOR_SIZE = RAMCAST_KB(128); /* 128KB per sector */
-	/* Cache boundaries to avoid calling sbrk(0) repeatedly */
-	extern char end[];
-	uintptr_t linker_end = (uintptr_t)end;
-	uintptr_t current_sbrk = (uintptr_t)sbrk(0);
-	uintptr_t mem_top = (uintptr_t)_arch_mem_top;
-	uintptr_t stack_boundary = mem_top - ramcast_stack_margin;
-
-	const size_t RAM_TOTAL = (mem_top - RAMCAST_RAM_BASE);
-	const int TOTAL_MB = (int)((RAM_TOTAL + RAMCAST_MB(1) - 1) / RAMCAST_MB(1));
-
-	dbgio_printf("\n--- Physical RAM Map (%zuMB Grid) ---\n", RAM_TOTAL / RAMCAST_MB(1));
-	dbgio_printf("Legend: [B]inary, [H]eap(KOS), [I]sland, [M]anaged, [f]ree, [S]tack, [.]Empty\n");
-	dbgio_printf("Line = 1MB | Character = 128KB\n\n");
-
-	for (int mb = 0; mb < TOTAL_MB; mb++) {
-		dbgio_printf("%02dMB: [", mb);
-		
-		for (int s = 0; s < SECTORS_PER_LINE; s++) {
-			uintptr_t addr = RAMCAST_RAM_BASE + (mb * RAMCAST_MB(1)) + (s * SECTOR_SIZE);
-			char c = '.';
-
-			/* 1. Binary / KOS Static Area */
-			if (addr < linker_end) {
-				c = 'B';
-			} 
-			/* 2. KOS Native Heap expansion */
-			else if (addr < current_sbrk) {
-				c = 'H';
-			}
-			/* 3. Stack Area */
-			else if (addr >= stack_boundary) {
-				c = 'S';
-			}
-			else {
-				/* Check if this address falls within any island */
-				struct ramcast_island_s *isl = ramcast_island_head;
-				while (isl) {
-					if (addr >= (uintptr_t)isl->base && addr < (uintptr_t)isl->base + isl->size) {
-						c = 'I';
-						/* If it's the managed heap, we can refine it */
-						if (isl->strategy == MEM_STRATEGY_MANAGED && isl->tag == RC_TAG_NONE) {
-							c = 'f'; /* Default to free */
-							ramcast_block_t *block = ramcast_fast_head;
-							while (block) {
-								if (addr >= (uintptr_t)block && addr < (uintptr_t)block + block->size + sizeof(ramcast_block_t)) {
-									if (!block->free) c = 'M';
-									break;
-								}
-								block = block->next;
-							}
-						}
-						break;
-					}
-					isl = isl->next;
-				}
-			}
-			dbgio_printf("%c", c);
-		}
-		dbgio_printf("] ");
-		if ((mb + 1) % 4 == 0) dbgio_printf("\n"); /* Group every 4MB for better layout */
-	}
-	dbgio_printf("\n-------------------------------\n\n");
-#else
-	RAMCAST_LOG("Mem_DumpMap: Physical map visualization is disabled in PC emulation.\n");
-#endif
+	platform_dump_map();
 }
 
 RAMCAST_ATTR_COLD void Mem_Check(const char *label) {

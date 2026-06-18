@@ -5,28 +5,26 @@
 # This file centralizes all parameters for the development scripts.
 # Copy this to 'config.sh' and modify values to match your environment.
 
-# --- KOSAIO Container Configuration ---
+# --- Dreamcast Configuration (DC only) ---
 # Name or ID of the container running the KOS toolchain
 CONTAINER_NAME="KOSAIO"
 
 # Internal path to the project directory inside the container
-# Adjust this to match where you mount ramcast in the container
 PROJECT_DIR="/opt/projects/ramcast"
 
 # Command to source the KOS environment inside the container
 SOURCE_ENV="source /opt/toolchains/dc/kos/environ.sh"
 
-# --- Build Configuration ---
-# Output files (relative to project root)
-BIN_DIR="elf"
-
-# Path to Flycast (using the one from makroncast)
+# Path to Flycast emulator
 FLYCAST_BIN="./emu/flycast"
 
-# Build directory
-BUILD_DIR="build"
-
-# --- Debug Configuration ---
 # GDB settings for debugging on emulator
 GDB_HOST="localhost"
 GDB_PORT="3263"
+
+# --- Workflow Configuration ---
+# Where the ramcast script runs 'make':
+#   0 = inside the podman container (default, requires KOS toolchain)
+#   1 = on the host (requires gcc, ar, optionally gcc-multilib for pc32)
+# Override at runtime: COMPILE_HOST=1 ./ramcast pc32
+COMPILE_HOST=0

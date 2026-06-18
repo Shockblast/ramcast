@@ -3,6 +3,7 @@
 #include <string.h>
 #include <malloc.h>
 #include <ramcast/ramcast.h>
+#include "platform/platform.h"
 
 /* Global Shared State Definitions */
 uint8_t *ramcast_pool = NULL;
@@ -84,11 +85,7 @@ RAMCAST_ATTR_COLD void Mem_Init(size_t initial_size) {
 	);
 
 #ifdef PLATFORM_LINUX
-	pthread_mutexattr_t attr;
-	pthread_mutexattr_init(&attr);
-	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-	pthread_mutex_init(&managed_mutex, &attr);
-	pthread_mutexattr_destroy(&attr);
+	platform_mutex_init();
 #endif
 }
 
@@ -118,11 +115,7 @@ RAMCAST_ATTR_COLD void Mem_InitEx(void *start, size_t size) {
 	);
 
 #ifdef PLATFORM_LINUX
-	pthread_mutexattr_t attr;
-	pthread_mutexattr_init(&attr);
-	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-	pthread_mutex_init(&managed_mutex, &attr);
-	pthread_mutexattr_destroy(&attr);
+	platform_mutex_init();
 #endif
 }
 
@@ -166,7 +159,7 @@ void *RAMCAST_ATTR_HOT Mem_Copy(void *dest, const void *src, size_t size) {
 
 void *RAMCAST_ATTR_HOT Mem_Move(void *dest, const void *src, size_t size) {
 	if (RAMCAST_UNLIKELY(!dest || !src)) return dest;
-#if defined(WITH_SH4ZAM)
+#if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
 	shz_memmove(dest, src, size);
 #elif defined(WITH_LIBFASTMEM)
 	extern void memmove_fast(void *dest, const void *src, size_t size);
