@@ -22,7 +22,7 @@ ramcast - Memory Library Build Tool
 Usage: ./ramcast [command] [options]
 
 Commands:
-  dc / lib         Build DC library (libramcast.a)
+  dc / lib         Build DC library (libramcast_dc.a)
   test             Build DC test binaries
   test-pc          Build and run PC-native tests (64-bit)
   test-pc32        Build and run PC-native tests (32-bit)
@@ -85,7 +85,7 @@ task_dc() {
 	print_header "Building DC library..."
 	run_make dc
 	print_header "Done!"
-	ls -lh lib/libramcast.a
+	ls -lh lib/libramcast_dc.a
 }
 
 task_pc() {

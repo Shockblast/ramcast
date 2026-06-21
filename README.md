@@ -12,7 +12,7 @@
 - **Tag System**: Group allocations by `RC_TAG_LEVEL`, `RC_TAG_ENEMY`, etc., and free them all instantly with `Mem_FreeTag()`.
 - **Entity Container**: A high-performance, handle-based entity manager with O(1) removals (Swap-and-Pop) and automatic defragmentation.
 - **Multi-Target Support**:
-	- `libramcast.a` (DC): Store Queue burst writes for Dreamcast hardware and emulators.
+	- `libramcast_dc.a` (DC): Store Queue burst writes for Dreamcast hardware and emulators.
 	- `libramcast_pc.a` (PC): Native Linux build with the same Island API. Perfect for GDB/Valgrind debugging.
 - **Safety First**: Optional canary guards (`0xDEADBEEF`) detect buffer overflows instantly.
 
@@ -45,7 +45,7 @@ make pc
 ```
 
 This will generate the following libraries in `lib/` (installed to `$KOS_BASE/addons/`):
-- `libramcast.a` (Dreamcast variant with SQ)
+- `libramcast_dc.a` (Dreamcast variant with SQ)
 - `libramcast_pc.a` (Native PC variant)
 
 Headers will be copied to `$KOS_BASE/addons/include/`.
@@ -54,7 +54,7 @@ Headers will be copied to `$KOS_BASE/addons/include/`.
 Add `ramcast` to your project's `Makefile`:
 
 ```makefile
-KOS_LIBS += -lramcast
+KOS_LIBS += -lramcast_dc
 ```
 
 ### 3. Code Example
