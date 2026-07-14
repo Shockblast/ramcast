@@ -135,7 +135,7 @@ PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(OPT_CFLAGS) -Wa
 PC32_LDFLAGS  := -m32 -pthread -L$(LIB_DIR) -lramcast_pc32
 
 # SH4ZAM assembly object (HW only)
-SH4ZAM_ASM_SRC := $(KOS_PORTS)/sh4zam/dist/sh4zam-1.0.0/source/sh4/shz_mem_sh4.s
+SH4ZAM_ASM_SRC := $(KOS_PORTS)/sh4zam/dist/sh4zam-/source/sh4/shz_mem_sh4.s
 ifeq ($(USE_SH4ZAM),no)
   SH4ZAM_ASM_OBJ :=
 else

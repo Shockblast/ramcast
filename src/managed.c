@@ -259,37 +259,42 @@ void Mem_FreeTag(int tag) {
 		return;
 	}
 
-	/* 2. Clean Managed Heap blocks with this tag — collect then free (avoids O(n²)) */
+	/* 2. Clean Managed Heap blocks with this tag — collect then free (avoids O(n²)).
+	 *    Loop in batches of RAMCAST_FREETAG_MAX_BATCH to handle all blocks. */
 	int freed_count = 0;
-	void *ptrs[RAMCAST_FREETAG_MAX_BATCH];
-	int count = 0;
 
-	ramcast_block_t *curr = ramcast_fast_head;
-	while (curr && count < RAMCAST_FREETAG_MAX_BATCH) {
-		if ((uint8_t *)curr < (uint8_t *)ramcast_pool || (uint8_t *)curr >= (uint8_t *)ramcast_pool + ramcast_pool_total) {
-			RAMCAST_LOG("[RAMCAST FATAL] Heap link corrupted! curr=%p outside pool\n", (void*)curr);
-			MANAGED_UNLOCK();
-			return;
+	while (1)
+	{
+		void *ptrs[RAMCAST_FREETAG_MAX_BATCH];
+		int count = 0;
+
+		ramcast_block_t *curr = ramcast_fast_head;
+		while (curr && count < RAMCAST_FREETAG_MAX_BATCH) {
+			if ((uint8_t *)curr < (uint8_t *)ramcast_pool || (uint8_t *)curr >= (uint8_t *)ramcast_pool + ramcast_pool_total) {
+				RAMCAST_LOG("[RAMCAST FATAL] Heap link corrupted! curr=%p outside pool\n", (void*)curr);
+				MANAGED_UNLOCK();
+				return;
+			}
+			if (curr->magic != RAMCAST_BLOCK_MAGIC) {
+				RAMCAST_ERROR(1, "Mem_FreeTag: Heap corruption at %p!\n", curr);
+			}
+			if (!curr->free && curr->tag == tag)
+				ptrs[count++] = curr + 1;
+			curr = curr->next;
 		}
-		if (curr->magic != RAMCAST_BLOCK_MAGIC) {
-			RAMCAST_ERROR(1, "Mem_FreeTag: Heap corruption at %p!\n", curr);
+
+		if (count == 0)
+			break;
+
+		for (int i = 0; i < count; i++) {
+			if (ramcast_free_locked(ptrs[i]))
+				freed_count++;
 		}
-		if (!curr->free && curr->tag == tag)
-			ptrs[count++] = curr + 1;
-		curr = curr->next;
 	}
-
-	for (int i = 0; i < count; i++) {
-		if (ramcast_free_locked(ptrs[i]))
-			freed_count++;
-	}
-
-	if (count >= RAMCAST_FREETAG_MAX_BATCH)
-		RAMCAST_LOG("[RAMCAST WARN] Mem_FreeTag(%d): hit batch limit (%d)\n", tag, RAMCAST_FREETAG_MAX_BATCH);
 
 	if (freed_count > 0)
 		RAMCAST_LOG("Mem_FreeTag(%d): Freed %d blocks from Managed Heap\n", tag, freed_count);
-	
+
 	MANAGED_UNLOCK();
 }
 
