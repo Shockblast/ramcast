@@ -6,8 +6,7 @@ int main(void) {
 	printf("=== ramcast Demo ===\n\n");
 
 	/* Init — auto-size pool, 1MB managed heap */
-	Mem_Init(0);
-	Mem_InitManagedHeap(RAMCAST_MB(1));
+	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(1) });
 
 	/* Islands */
 	mem_island_t world = Mem_CreateIsland("World", RAMCAST_MB(2), 10, ISL_STATIC);
@@ -42,7 +41,7 @@ int main(void) {
 	Mem_CheckAllGuards();
 
 	/* Stats */
-	Mem_Stats();
+	Mem_Stats(stdout, 0);
 
 	printf("\n=== Demo OK ===\n");
 #ifdef PLATFORM_LINUX

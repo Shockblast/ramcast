@@ -74,9 +74,7 @@ extern struct ramcast_island_s *ramcast_island_head;
 extern struct ramcast_island_s *ramcast_island_tail;
 extern ramcast_block_t *ramcast_fast_head;
 extern uint8_t *ramcast_managed_heap_end;
-extern int ramcast_in_mem_check;
 extern size_t ramcast_stack_margin;
-extern void (*ramcast_print_func)(const char *, ...);
 
 #define RAMCAST_PREFETCH_ISLAND(uni) ram_pref(uni)
 #define RAMCAST_PREFETCH_ALLOC_TARGET(uni) \

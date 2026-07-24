@@ -6,7 +6,7 @@
 static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	MANAGED_LOCK();
 	if (RAMCAST_UNLIKELY(!ramcast_pool)) {
-		Mem_Init(0);
+		Mem_Init(&(MemConfig){0});
 	}
 	
 	/* Removed Mem_Check for performance in hot path */
@@ -44,8 +44,10 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	}
 
 	if (RAMCAST_UNLIKELY(!best)) {
-		RAMCAST_LOG("Mem_Alloc: Out of Managed memory! Req: %u, Tag: %d (Pool used: %zu/%zu)\n", 
-		            (unsigned int)size, tag, Mem_GetTotalUsed(), ramcast_pool_total);
+		MemStats st;
+		Mem_GetStats(&st);
+		RAMCAST_LOG("Mem_Alloc: Out of Managed memory! Req: %u, Tag: %d (Pool used: %zu/%zu)\n",
+		            (unsigned int)size, tag, st.total_used, ramcast_pool_total);
 		MANAGED_UNLOCK();
 		return NULL;
 	}
@@ -297,23 +299,6 @@ void Mem_FreeTag(int tag) {
 
 	MANAGED_UNLOCK();
 }
-
-size_t Mem_GetUsedByTag(int tag) {
-	size_t total = 0;
-
-	/* 1. Check Islands */
-	ramcast_island_t island = ramcast_find_island_by_tag(tag);
-	if (island) total += island->used;
-
-	/* 2. Check Managed Heap */
-	ramcast_block_t *curr = ramcast_fast_head;
-	while (curr) {
-		if (!curr->free && curr->tag == tag) total += curr->size;
-		curr = curr->next;
-	}
-	return total;
-}
-
 /* Canary Verification */
 #if RAMCAST_CANARY_ENABLED
 RAMCAST_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
@@ -335,37 +320,3 @@ RAMCAST_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
 }
 #endif
 
-RAMCAST_ATTR_COLD int Mem_AnalyzeFragmentation(size_t *out_largest, size_t *out_total) {
-	if (!ramcast_fast_head) return 0;
-
-	size_t largest_free = 0;
-	size_t total_free = 0;
-	int free_blocks = 0;
-
-	ramcast_block_t *curr = ramcast_fast_head;
-	while (curr) {
-		if (curr->free) {
-			free_blocks++;
-			total_free += curr->size;
-			if (curr->size > largest_free) {
-				largest_free = curr->size;
-			}
-		}
-		curr = curr->next;
-	}
-
-	if (out_largest) *out_largest = largest_free;
-	if (out_total) *out_total = total_free;
-
-	if (total_free == 0) return 0; /* Full but coherent */
-
-	/* 
-	 * Fragmentation Score = (1 - (LargestFree / TotalFree)) * 100
-	 * 
-	 * Example:
-	 *  Total Free: 1MB. Largest Block: 1MB. Score = 0 (Perfect)
-	 *  Total Free: 1MB. Largest Block: 100KB. Score = 90 (Bad)
-	 */
-	float ratio = (float)largest_free / (float)total_free;
-	return (int)((1.0f - ratio) * 100.0f);
-}

@@ -3,10 +3,26 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
-void Mem_Init(size_t initial_size);
-void Mem_InitEx(void *start, size_t size);
-void Mem_InitManagedHeap(size_t size);
+typedef struct {
+	void   *pool_addr;    /* NULL = auto-detect */
+	size_t  pool_size;    /* 0 = auto-size (only when pool_addr is NULL) */
+	size_t  heap_size;    /* managed heap size, 0 = default (4 MB) */
+	size_t  stack_margin; /* 0 = default */
+} MemConfig;
+
+typedef struct {
+	size_t total_ram;
+	size_t total_used;
+	size_t total_free;
+	size_t total_islands;
+	size_t managed_used;
+	size_t managed_free;
+	int    fragmentation_score; /* 0 (none) .. 100 (worst) */
+} MemStats;
+
+void Mem_Init(const MemConfig *config);
 
 RAMCAST_ATTR_MALLOC void *Mem_Alloc(size_t size);
 RAMCAST_ATTR_MALLOC void *Mem_AllocTagged(size_t size, int tag);
@@ -30,26 +46,14 @@ static inline void Mem_Zero(void *dest, size_t size) {
 
 void Mem_ZeroSQ(void *dest, size_t size);
 void Mem_CopySQ(void *dest, const void *src, size_t size);
-void Mem_CopyVRAM(void *dest, const void *src, size_t size);
-
-void Mem_Upload8to16(
-	void *vram_dest,
-	const void *src_8bpp,
-	int width,
-	int height,
-	int dest_stride,
-	const uint16_t *lut_rgb565
-);
 
 const char *mem_format_size(size_t bytes);
 size_t Mem_GetTotalRAM(void);
 
-void Mem_Stats(void);
-size_t Mem_GetTotalUsed(void);
-size_t Mem_GetIslandUsed(int tag);
-size_t Mem_GetIslandCapacity(int tag);
-size_t Mem_GetIslandFree(int tag);
-size_t Mem_GetUsedByTag(int tag);
+void Mem_Stats(FILE *out, int level);
+void Mem_GetStats(MemStats *stats);
+void Mem_DumpMap(void);
+void Mem_DumpTag(int tag, size_t min_size);
 void Mem_FreeTag(int tag);
 void Mem_EraseTag(int tag);
 
@@ -63,6 +67,5 @@ void Mem_DestroyIsland(ramcast_island_t island);
 void *Mem_AllocAdaptive(size_t size, int primary_tag, int fallback_tag);
 int Mem_CheckGuards(ramcast_island_t island);
 int Mem_CheckAllGuards(void);
-int Mem_AnalyzeFragmentation(size_t *largest_free_block, size_t *total_free_bytes);
 
 #endif /* RAMCAST_MEMORY_H */

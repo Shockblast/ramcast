@@ -17,7 +17,7 @@ int main() {
 	printf("Custom margin set: %zu bytes (OK)\n", ramcast_stack_margin);
 	
 	/* Initialize */
-	Mem_Init(0);
+	Mem_Init(&(MemConfig){0});
 	
 	/* Verify internal state */
 	printf("Pool allocated. Checking map...\n");

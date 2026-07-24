@@ -51,7 +51,7 @@ void test_adaptive_fallback() {
 }
 
 int main() {
-	Mem_Init(0);
+	Mem_Init(&(MemConfig){0});
 	printf("========== ramcast Island Logic Tests ==========\n");
 	test_island_contiguity();
 	test_adaptive_fallback();

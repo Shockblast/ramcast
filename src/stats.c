@@ -26,92 +26,6 @@ RAMCAST_ATTR_COLD float ramcast_percentage(size_t part, size_t total) {
 	return (part * 100.0f) / total;
 }
 
-RAMCAST_ATTR_COLD void Mem_Stats(void) {
-	RAMCAST_LOG("\n--- ramcast Memory Statistics ---\n");
-	if (RAMCAST_UNLIKELY(!ramcast_pool)) {
-		RAMCAST_LOG("Memory system not initialized.\n");
-		return;
-	}
-
-	RAMCAST_LOCK();
-	RAMCAST_LOG("Total Available: %s\n", ramcast_format_size(ramcast_pool_total));
-	RAMCAST_LOG("Current Floor  : 0x%p\n", (void*)ramcast_current_floor);
-	RAMCAST_LOG("Stack Margin   : %s\n", ramcast_format_size(ramcast_stack_margin));
-
-	RAMCAST_LOG("\nActive Islands:\n");
-	RAMCAST_LOG("%-16s %-6s %-6s %-12s %-12s %-6s\n", "Name", "Type", "Tag", "Used", "Size", "Usage");
-	RAMCAST_LOG("----------------------------------------------------------------------\n");
-
-	size_t total_static_size = 0, total_static_used = 0;
-	size_t total_transient_size = 0, total_transient_used = 0;
-
-	struct ramcast_island_s *curr = ramcast_island_head;
-	while (curr) {
-		/* Safety magic check */
-		if (curr->magic != RAMCAST_ISLAND_MAGIC) {
-			RAMCAST_LOG("  [CORRUPT ISLAND ENTRY at %p]\n", (void*)curr);
-			RAMCAST_UNLOCK();
-			break;
-		}
-
-		size_t used = curr->used;
-		
-		/* If it's the managed heap island, calculate real usage from blocks */
-		if (curr->strategy == MEM_STRATEGY_MANAGED && curr->tag == RC_TAG_NONE) {
-			used = 0;
-			ramcast_block_t *block = ramcast_fast_head;
-			while (block) {
-				if (!block->free) used += block->size + sizeof(ramcast_block_t);
-				block = block->next;
-			}
-		}
-
-		if (curr->type == ISL_STATIC) {
-			total_static_size += curr->size;
-			total_static_used += used;
-		} else {
-			total_transient_size += curr->size;
-			total_transient_used += used;
-		}
-
-		float pct __attribute__((unused)) = ramcast_percentage(used, curr->size);
-		RAMCAST_LOG("%-16s [%c]    %-6d %-12s %-12s %5.1f%%\n", 
-				   curr->name[0] ? curr->name : "NONAME",
-				   curr->type == ISL_STATIC ? 'S' : 'T',
-				   curr->tag,
-				   ramcast_format_size(used),
-				   ramcast_format_size(curr->size),
-				   pct);
-		curr = curr->next;
-	}
-	RAMCAST_LOG("----------------------------------------------------------------------\n");
-	RAMCAST_LOG("TOTALS:\n");
-	RAMCAST_LOG("Static Islands   : Used: %-12s Size: %-12s (%5.1f%%)\n",
-	            ramcast_format_size(total_static_used),
-	            ramcast_format_size(total_static_size),
-	            ramcast_percentage(total_static_used, total_static_size));
-	RAMCAST_LOG("Transient Islands: Used: %-12s Size: %-12s (%5.1f%%)\n",
-	            ramcast_format_size(total_transient_used),
-	            ramcast_format_size(total_transient_size),
-	            ramcast_percentage(total_transient_used, total_transient_size));
-	RAMCAST_LOG("----------------------------------------------------------------------\n");
-	
-#ifdef PLATFORM_DREAMCAST
-	size_t floor_used __attribute__((unused)) = ramcast_current_floor - ramcast_pool;
-	size_t kos_overhead __attribute__((unused)) = ramcast_pool - (uint8_t *)RAMCAST_RAM_BASE;
-
-	RAMCAST_LOG("KOS + Binary   : %s\n", ramcast_format_size(kos_overhead));
-	RAMCAST_LOG("Islands Active : %s\n", ramcast_format_size(floor_used));
-	RAMCAST_LOG("Total Reserved : %s (%.1f%% of total)\n", 
-			   ramcast_format_size(floor_used + kos_overhead),
-			   ramcast_percentage(floor_used + kos_overhead, ramcast_pool_total + kos_overhead));
-#else
-	RAMCAST_LOG("PC Emulation Mode\n");
-#endif
-	RAMCAST_UNLOCK();
-	RAMCAST_LOG("---------------------------------\n\n");
-}
-
 #ifdef PLATFORM_DREAMCAST
 extern uint32_t _arch_mem_top;
 #endif
@@ -120,21 +34,27 @@ RAMCAST_ATTR_HOT size_t Mem_GetTotalRAM(void) {
 #ifdef PLATFORM_DREAMCAST
 	return (size_t)_arch_mem_top - RAMCAST_RAM_BASE;
 #else
-	/* On PC, return the actual pool size if initialized, else a default */
 	if (ramcast_pool_total > 0)
 		return ramcast_pool_total;
 	return RAMCAST_MB(32);
 #endif
 }
 
-RAMCAST_ATTR_HOT size_t Mem_GetTotalUsed(void) {
-	size_t total = 0;
+RAMCAST_ATTR_COLD void Mem_GetStats(MemStats *stats) {
+	if (!stats) return;
+	memset(stats, 0, sizeof(*stats));
+
+	if (!ramcast_pool) return;
+
 	RAMCAST_LOCK();
+	stats->total_ram = ramcast_pool_total;
+	stats->total_islands = 0;
+
+	size_t total_used = 0;
 	struct ramcast_island_s *curr = ramcast_island_head;
 	while (curr) {
+		if (curr->magic != RAMCAST_ISLAND_MAGIC) break;
 		size_t used = curr->used;
-		
-		/* If it's the managed heap island, calculate real usage from blocks */
 		if (curr->strategy == MEM_STRATEGY_MANAGED && curr->tag == RC_TAG_NONE) {
 			used = 0;
 			ramcast_block_t *block = ramcast_fast_head;
@@ -142,55 +62,79 @@ RAMCAST_ATTR_HOT size_t Mem_GetTotalUsed(void) {
 				if (!block->free) used += block->size + sizeof(ramcast_block_t);
 				block = block->next;
 			}
+			stats->managed_used = used;
+			stats->managed_free = curr->size - used;
 		}
-		
-		total += used;
+		total_used += used;
+		stats->total_islands++;
 		curr = curr->next;
 	}
+	stats->total_used = total_used;
+	stats->total_free = stats->total_ram - total_used;
+
+	/* Fragmentation score */
+	if (ramcast_fast_head) {
+		size_t largest_free = 0, total_free = 0;
+		ramcast_block_t *block = ramcast_fast_head;
+		while (block) {
+			if (block->free) {
+				total_free += block->size;
+				if (block->size > largest_free)
+					largest_free = block->size;
+			}
+			block = block->next;
+		}
+		if (total_free > 0 && largest_free > 0)
+			stats->fragmentation_score = (int)((1.0f - (float)largest_free / (float)total_free) * 100.0f);
+	}
 	RAMCAST_UNLOCK();
-	return total;
 }
 
-RAMCAST_ATTR_HOT size_t Mem_GetIslandUsed(int tag) {
-	struct ramcast_island_s *island = ramcast_find_island_by_tag(tag);
-	if (!island) return 0;
-	
-	size_t used = island->used;
-	
-	/* If it's the managed heap island, calculate real usage */
-	if (island->strategy == MEM_STRATEGY_MANAGED && island->tag == RC_TAG_NONE) {
-		used = 0;
-		ramcast_block_t *block = ramcast_fast_head;
-		while (block) {
-			if (!block->free) used += block->size + sizeof(ramcast_block_t);
-			block = block->next;
-		}
-	}
-	return used;
-}
+RAMCAST_ATTR_COLD void Mem_Stats(FILE *out, int level) {
+	if (!out) out = stdout;
 
-RAMCAST_ATTR_HOT size_t Mem_GetIslandCapacity(int tag) {
-	struct ramcast_island_s *island = ramcast_find_island_by_tag(tag);
-	return island ? island->size : 0;
-}
-
-RAMCAST_ATTR_HOT size_t Mem_GetIslandFree(int tag) {
-	struct ramcast_island_s *island = ramcast_find_island_by_tag(tag);
-	if (!island) return 0;
-
-	size_t used = island->used;
-
-	/* If it's the managed heap island, calculate real usage from blocks */
-	if (island->strategy == MEM_STRATEGY_MANAGED && island->tag == RC_TAG_NONE) {
-		used = 0;
-		ramcast_block_t *block = ramcast_fast_head;
-		while (block) {
-			if (!block->free) used += block->size + sizeof(ramcast_block_t);
-			block = block->next;
-		}
+	if (!ramcast_pool) {
+		fprintf(out, "Memory system not initialized.\n");
+		return;
 	}
 
-	return island->size - used;
+	MemStats st;
+	Mem_GetStats(&st);
+
+	(void)level;
+
+	fprintf(out, "\n--- ramcast Memory Statistics ---\n");
+	fprintf(out, "Total Available: %s\n", ramcast_format_size(st.total_ram));
+	fprintf(out, "Stack Margin   : %s\n", ramcast_format_size(ramcast_stack_margin));
+	fprintf(out, "\nActive Islands (%zu):\n", st.total_islands);
+	fprintf(out, "----------------------------------------------------------------------\n");
+
+	struct ramcast_island_s *curr = ramcast_island_head;
+	while (curr) {
+		if (curr->magic != RAMCAST_ISLAND_MAGIC) break;
+		size_t used = curr->used;
+		if (curr->strategy == MEM_STRATEGY_MANAGED && curr->tag == RC_TAG_NONE)
+			used = st.managed_used;
+		fprintf(out, "  %-16s [%c] Tag %-6d %-12s / %-12s\n",
+			   curr->name[0] ? curr->name : "NONAME",
+			   curr->type == ISL_STATIC ? 'S' : 'T',
+			   curr->tag,
+			   ramcast_format_size(used),
+			   ramcast_format_size(curr->size));
+		curr = curr->next;
+	}
+	fprintf(out, "----------------------------------------------------------------------\n");
+	fprintf(out, "Total Used  : %s\n", ramcast_format_size(st.total_used));
+	fprintf(out, "Total Free  : %s\n", ramcast_format_size(st.total_free));
+	if (st.fragmentation_score >= 0)
+		fprintf(out, "Fragmentation: %d/100\n", st.fragmentation_score);
+#ifdef PLATFORM_DREAMCAST
+	size_t floor_used = ramcast_current_floor - ramcast_pool;
+	size_t kos_overhead = ramcast_pool - (uint8_t *)RAMCAST_RAM_BASE;
+	fprintf(out, "KOS + Binary: %s\n", ramcast_format_size(kos_overhead));
+	fprintf(out, "Total Reserved: %s\n", ramcast_format_size(floor_used + kos_overhead));
+#endif
+	fprintf(out, "---------------------------------\n\n");
 }
 
 RAMCAST_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
@@ -214,8 +158,6 @@ RAMCAST_ATTR_COLD void Mem_DumpMap(void) {
 }
 
 RAMCAST_ATTR_COLD void Mem_Check(const char *label) {
-	if (ramcast_in_mem_check) return;
-	ramcast_in_mem_check = 1;
 	RAMCAST_LOCK();
 	ramcast_block_t *curr = ramcast_fast_head;
 	ramcast_block_t *prev = NULL;
@@ -250,5 +192,4 @@ RAMCAST_ATTR_COLD void Mem_Check(const char *label) {
 #endif
 
 	RAMCAST_UNLOCK();
-	ramcast_in_mem_check = 0;
 }

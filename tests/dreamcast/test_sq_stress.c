@@ -85,8 +85,7 @@ void run_sq_stress_test() {
 }
 
 int main() {
-	Mem_Init(0);
-	Mem_InitManagedHeap(RAMCAST_MB(10));
+	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(10) });
 
 	printf("========== ramcast SQ Stress & Trap Test ==========\n");
 	run_sq_stress_test();

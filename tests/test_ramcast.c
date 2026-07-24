@@ -5,13 +5,14 @@
 
 void test_initialization() {
 	printf("Testing Initialization...\n");
-	Mem_Init(0);
-	/* Allocate something to ensure usage > 0 */
+	Mem_Init(&(MemConfig){0});
+	MemStats st;
 	void *p = Mem_Alloc(1024);
 	assert(p != NULL);
-	assert(Mem_GetTotalUsed() > 0); /* System island should be created and used */
+	Mem_GetStats(&st);
+	assert(st.total_used > 0);
 	
-	printf("  OK (Usage: %zu bytes)\n", Mem_GetTotalUsed());
+	printf("  OK (Usage: %zu bytes)\n", st.total_used);
 	
 	Mem_Free(p);
 }
@@ -73,8 +74,7 @@ void test_guards() {
 int main() {
 	printf("========== ramcast Unit Tests ==========\n");
 	
-	Mem_Init(0);
-	Mem_InitManagedHeap(RAMCAST_MB(1));
+	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(1) });
 	
 	test_initialization();
 	test_islands();

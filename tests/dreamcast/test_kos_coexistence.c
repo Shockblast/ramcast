@@ -151,7 +151,7 @@ int main(void) {
     printf("\n─── FASE 1: Init Ramcast ───\n");
 
     Mem_SetStackSafetyMargin(margin_total);
-    Mem_Init(0);
+    Mem_Init(&(MemConfig){ .heap_size = MANAGED_HEAP_MB * 1048576 });
 
     if (!mem_pool) {
         printf("ERROR: Mem_Init falló!\n");
@@ -184,7 +184,6 @@ int main(void) {
        ══════════════════════════════════════════════════════ */
     printf("\n─── FASE 2: Islas ───\n");
 
-    Mem_InitManagedHeap(MANAGED_HEAP_MB * 1048576);
     if (!fast_head) {
         printf("ERROR: Mem_InitManagedHeap falló!\n");
         while(1);
@@ -322,8 +321,10 @@ int main(void) {
     printf("  Pool Ramcast:     " U32 " KB (" U32 " MB)\n",
            (uint32_t)(mem_pool_total / 1024),
            (uint32_t)(mem_pool_total / 1048576));
+    MemStats st;
+    Mem_GetStats(&st);
     printf("  Pool usado:       " U32 " KB\n",
-           (uint32_t)Mem_GetTotalUsed() / 1024);
+           (uint32_t)st.total_used / 1024);
 
     printf("\n─── Margen de stack ───\n");
     printf("  Total:            %d KB\n", STACK_MARGIN_KB);
@@ -359,7 +360,7 @@ int main(void) {
 
     printf("\n─── DUMP MAPA (final) ───\n");
     Mem_DumpMap();
-    Mem_Stats();
+    Mem_Stats(stdout, 0);
 
     if (kos_sim) free(kos_sim);
 #if GLDC_SIM

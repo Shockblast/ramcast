@@ -4,7 +4,7 @@
 
 RAMCAST_ATTR_COLD ramcast_island_t Mem_CreateIsland(const char *name, size_t size, int tag, ramcast_type_t type) {
 	RAMCAST_LOCK();
-	if (RAMCAST_UNLIKELY(!ramcast_pool)) Mem_Init(0);
+	if (RAMCAST_UNLIKELY(!ramcast_pool)) Mem_Init(&(MemConfig){0});
 
 	/* Align size to 32 bytes */
 	size = RAMCAST_ALIGN_32(size);

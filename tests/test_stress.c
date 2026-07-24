@@ -43,8 +43,7 @@ void test_managed_stress() {
 
 
 int main() {
-	Mem_Init(0);
-	Mem_InitManagedHeap(RAMCAST_MB(2)); /* 2MB for stress testing */
+	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(2) }); /* 2MB for stress testing */
 	
 	/* Seed with hardware timer for unique results each run */
 	srand((unsigned int)RAMCAST_GETTIME());

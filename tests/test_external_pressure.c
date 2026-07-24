@@ -38,9 +38,8 @@ int main(int argc, char **argv) {
 
 	// 2. Init ramcast AFTER external reservation
 	printf("===> Initializing ramcast...\n");
-	Mem_Init(0);
-	Mem_InitManagedHeap(RAMCAST_MB(8));
-	Mem_Stats();
+	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(8) });
+	Mem_Stats(stdout, 0);
 
 	// 3. Stress Test with Random Allocations
 	printf("===> Starting Random Stress Test (Quake-like behavior)...\n");
@@ -64,7 +63,7 @@ int main(int argc, char **argv) {
 	}
 
 	printf("===> Done! Performed %d successful stress allocations.\n", total_allocs);
-	Mem_Stats();
+	Mem_Stats(stdout, 0);
 	print_kos_stats();
 
 	// 4. Free external and check stats again

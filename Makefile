@@ -59,7 +59,6 @@ TEST_SRCS := tests/test_ramcast.c \
              tests/test_stress.c \
              tests/test_bench.c \
              tests/test_erase.c \
-             tests/test_assets.c \
              tests/test_external_pressure.c \
              tests/test_stack_config.c
 
@@ -77,16 +76,17 @@ LIB_C_OBJS_COMMON := src/core.o \
                      src/managed.o \
                      src/stats.o \
                      src/audit.o \
-                     src/asset.o \
                      src/platform/dispatch.o
 
 # Platform-specific source files
 LIB_C_OBJS_PLATFORM_DC := src/platform/dreamcast/mem.o \
-                          src/platform/dreamcast/stats.o
+                           src/platform/dreamcast/stats.o \
+                           src/platform/dreamcast/sq.o
 
 LIB_C_OBJS_PLATFORM_LINUX := src/platform/linux/mem.o \
-                             src/platform/linux/mutex.o \
-                             src/platform/linux/stats.o
+                              src/platform/linux/mutex.o \
+                              src/platform/linux/stats.o \
+                              src/platform/linux/sq.o
 
 # Default to Linux (no KOS needed)
 LIB_C_OBJS := $(LIB_C_OBJS_COMMON) $(LIB_C_OBJS_PLATFORM_LINUX)

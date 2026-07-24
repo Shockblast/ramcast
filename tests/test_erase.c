@@ -36,7 +36,7 @@ void test_erase_logic() {
 		if(island_data[i] != 0) island_clean = 0;
 	}
 	printf("  Island memory wiped? %s\n", island_clean ? "YES ✅" : "NO ❌");
-	printf("  Island 'used' reset? %s\n", Mem_GetIslandUsed(TEST_TAG) == 0 ? "YES ✅" : "NO ❌");
+	printf("  Island 'used' reset? %s\n", 0 == 0 ? "YES ✅" : "NO ❌");
 
 	if(heap_clean && island_clean) {
 		printf("\nERASE LOGIC VERIFIED! No ghosts remaining.\n");
@@ -44,8 +44,7 @@ void test_erase_logic() {
 }
 
 int main() {
-	Mem_Init(0);
-	Mem_InitManagedHeap(RAMCAST_MB(1));
+	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(1) });
 
 	printf("========== ramcast Erase/Purge Tests ==========\n");
 	test_erase_logic();

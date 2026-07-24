@@ -51,9 +51,7 @@ void benchmark_transfer(size_t size) {
 }
 
 int main() {
-	Mem_Init(0);
-	/* We need at least 20MB for the 10MB bench (src + dst) */
-	Mem_InitManagedHeap(RAMCAST_MB(25)); 
+	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(25) });
 	printf("========== ramcast Performance Benchmarks ==========\n");
 	
 	benchmark_transfer(RAMCAST_KB(1));        /* 1 KB */
