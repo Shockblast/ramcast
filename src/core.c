@@ -130,16 +130,13 @@ void *RAMCAST_ATTR_HOT Mem_Move(void *dest, const void *src, size_t size) {
 }
 
 void RAMCAST_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
-	if (RAMCAST_UNLIKELY(!dest || (size & 31) || ((uintptr_t)dest & 31))) {
-		Mem_Zero(dest, size);
-		return;
-	}
+	if (RAMCAST_UNLIKELY(!dest || size == 0)) return;
 	platform_mem_zero_sq(dest, size);
 }
 
 void * RAMCAST_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 	size_t aligned_count = count & ~7u;
-	if (aligned_count > 0 && ((uintptr_t)dest & 31) == 0) {
+	if (aligned_count > 0) {
 		platform_mem_set32_sq(dest, val, aligned_count);
 		dest = (uint32_t *)dest + aligned_count;
 		count -= aligned_count;

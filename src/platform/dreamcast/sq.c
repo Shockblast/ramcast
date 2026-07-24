@@ -4,28 +4,51 @@
 extern void ram_sq_flush_real(const void *addr);
 
 void dc_mem_zero_sq(void *dest, size_t size) {
-	uint32_t old_qacr0 = RAMCAST_QACR0;
-	uint32_t old_qacr1 = RAMCAST_QACR1;
-
-	RAMCAST_QACR0 = RAMCAST_QACR_AREA_RAM;
-	RAMCAST_QACR1 = RAMCAST_QACR_AREA_RAM;
-
-	volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
-	size_t count = size >> 5;
-
-	d[0] = d[1] = d[2] = d[3] = 0;
-	d[4] = d[5] = d[6] = d[7] = 0;
-
-	uint8_t *ptr = (uint8_t *)dest;
-	while (count--) {
-		ram_sq_flush_real(ptr);
-		ptr += 32;
+	/* Head: 0-31 bytes to reach 32B alignment */
+	size_t head = (uintptr_t)dest & 31;
+	if (RAMCAST_UNLIKELY(head)) {
+		if (head > size) head = size;
+		memset(dest, 0, head);
+		dest = (uint8_t *)dest + head;
+		size -= head;
 	}
 
-	RAMCAST_BARRIER();
-	ram_cache_inval(dest, size);
-	RAMCAST_QACR0 = old_qacr0;
-	RAMCAST_QACR1 = old_qacr1;
+	/* Body: largest multiple of 32 */
+	size_t tail = size & 31;
+	size_t body = size - tail;
+
+	if (RAMCAST_LIKELY(body >= 64)) {
+		uint32_t old_qacr0 = RAMCAST_QACR0;
+		uint32_t old_qacr1 = RAMCAST_QACR1;
+
+		RAMCAST_QACR0 = RAMCAST_QACR_AREA_RAM;
+		RAMCAST_QACR1 = RAMCAST_QACR_AREA_RAM;
+
+		volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
+		size_t count = body >> 5;
+
+		d[0] = d[1] = d[2] = d[3] = 0;
+		d[4] = d[5] = d[6] = d[7] = 0;
+
+		uint8_t *ptr = (uint8_t *)dest;
+		while (count--) {
+			ram_sq_flush_real(ptr);
+			ptr += 32;
+		}
+
+		RAMCAST_BARRIER();
+		ram_cache_inval(dest, body);
+		RAMCAST_QACR0 = old_qacr0;
+		RAMCAST_QACR1 = old_qacr1;
+
+		dest = (uint8_t *)dest + body;
+	} else if (RAMCAST_UNLIKELY(body)) {
+		memset(dest, 0, body);
+		dest = (uint8_t *)dest + body;
+	}
+
+	if (RAMCAST_UNLIKELY(tail))
+		memset(dest, 0, tail);
 }
 
 void dc_mem_copy_sq(void *dest, const void *src, size_t size) {
@@ -63,28 +86,62 @@ void dc_mem_copy_sq(void *dest, const void *src, size_t size) {
 }
 
 void dc_mem_set32_sq(void *dest, uint32_t val, size_t count) {
-	size_t size = count << 2;
-	uint32_t old_qacr0 = RAMCAST_QACR0;
-	uint32_t old_qacr1 = RAMCAST_QACR1;
+	if (RAMCAST_UNLIKELY(count == 0)) return;
 
-	RAMCAST_QACR0 = RAMCAST_QACR_AREA_RAM;
-	RAMCAST_QACR1 = RAMCAST_QACR_AREA_RAM;
-
-	volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
-	size_t sq_count = size >> 5;
-
-	d[0] = d[1] = d[2] = d[3] = val;
-	d[4] = d[5] = d[6] = d[7] = val;
-
-	void *sq_start = dest;
-	uint8_t *ptr = (uint8_t *)dest;
-	while (sq_count--) {
-		ram_sq_flush_real(ptr);
-		ptr += 32;
+	/* Head: up to 7 uint32_t values to reach 32B alignment */
+	size_t head = ((uintptr_t)dest & 31) >> 2;
+	if (RAMCAST_UNLIKELY(head)) {
+		if (head > count) head = count;
+		uint32_t *p = (uint32_t *)dest;
+		for (size_t i = 0; i < head; i++)
+			p[i] = val;
+		dest = (uint32_t *)dest + head;
+		count -= head;
 	}
 
-	RAMCAST_BARRIER();
-	ram_cache_inval(sq_start, (size_t)(ptr - (uint8_t *)sq_start));
-	RAMCAST_QACR0 = old_qacr0;
-	RAMCAST_QACR1 = old_qacr1;
+	if (RAMCAST_UNLIKELY(count == 0)) return;
+
+	/* Tail: values beyond the last SQ block */
+	size_t tail = count & 7;
+	size_t body = count - tail;
+
+	if (RAMCAST_LIKELY(body >= 16)) {
+		size_t size = body << 2;
+		uint32_t old_qacr0 = RAMCAST_QACR0;
+		uint32_t old_qacr1 = RAMCAST_QACR1;
+
+		RAMCAST_QACR0 = RAMCAST_QACR_AREA_RAM;
+		RAMCAST_QACR1 = RAMCAST_QACR_AREA_RAM;
+
+		volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
+		size_t sq_count = size >> 5;
+
+		d[0] = d[1] = d[2] = d[3] = val;
+		d[4] = d[5] = d[6] = d[7] = val;
+
+		void *sq_start = dest;
+		uint8_t *ptr = (uint8_t *)dest;
+		while (sq_count--) {
+			ram_sq_flush_real(ptr);
+			ptr += 32;
+		}
+
+		RAMCAST_BARRIER();
+		ram_cache_inval(sq_start, (size_t)(ptr - (uint8_t *)sq_start));
+		RAMCAST_QACR0 = old_qacr0;
+		RAMCAST_QACR1 = old_qacr1;
+
+		dest = (uint32_t *)ptr;
+	} else if (RAMCAST_UNLIKELY(body)) {
+		uint32_t *p = (uint32_t *)dest;
+		for (size_t i = 0; i < body; i++)
+			p[i] = val;
+		dest = (uint32_t *)dest + body;
+	}
+
+	if (RAMCAST_UNLIKELY(tail)) {
+		uint32_t *p = (uint32_t *)dest;
+		for (size_t i = 0; i < tail; i++)
+			p[i] = val;
+	}
 }

@@ -60,7 +60,8 @@ TEST_SRCS := tests/test_ramcast.c \
              tests/test_bench.c \
              tests/test_erase.c \
              tests/test_external_pressure.c \
-             tests/test_stack_config.c
+             tests/test_stack_config.c \
+             tests/test_sq_unaligned.c
 
 # Dreamcast-only test sources (SQ + KOS-specific, in tests/dreamcast/)
 DC_TEST_SRCS := tests/dreamcast/test_sq_bench.c \
