@@ -90,6 +90,39 @@ RAMCAST_ATTR_COLD void Mem_GetStats(MemStats *stats) {
 	RAMCAST_UNLOCK();
 }
 
+RAMCAST_ATTR_COLD void Mem_GetTagStats(MemStats *stats, int tag) {
+	if (!stats) return;
+	memset(stats, 0, sizeof(*stats));
+
+	if (!ramcast_pool) return;
+
+	RAMCAST_LOCK();
+
+	/* Islands with this tag: report used + capacity */
+	struct ramcast_island_s *isl = ramcast_island_head;
+	while (isl) {
+		if (isl->magic == RAMCAST_ISLAND_MAGIC && isl->tag == tag) {
+			stats->total_used += isl->used;
+			stats->total_ram += isl->size;
+			stats->total_islands++;
+		}
+		isl = isl->next;
+	}
+
+	/* Managed heap blocks with this tag (no fixed capacity) */
+	ramcast_block_t *block = ramcast_fast_head;
+	while (block) {
+		if (!block->free && block->tag == tag)
+			stats->total_used += block->size + sizeof(ramcast_block_t);
+		block = block->next;
+	}
+
+	stats->total_free = (stats->total_ram > stats->total_used)
+		? stats->total_ram - stats->total_used : 0;
+
+	RAMCAST_UNLOCK();
+}
+
 RAMCAST_ATTR_COLD void Mem_Stats(FILE *out, int level) {
 	if (!out) out = stdout;
 

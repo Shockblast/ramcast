@@ -52,6 +52,7 @@ size_t Mem_GetTotalRAM(void);
 
 void Mem_Stats(FILE *out, int level);
 void Mem_GetStats(MemStats *stats);
+void Mem_GetTagStats(MemStats *stats, int tag);
 void Mem_DumpMap(void);
 void Mem_DumpTag(int tag, size_t min_size);
 void Mem_FreeTag(int tag);
