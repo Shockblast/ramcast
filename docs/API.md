@@ -6,20 +6,19 @@
 
 ## Core Memory Management
 
-### `void Mem_Init(size_t initial_size)`
+### `void Mem_Init(const MemConfig *config)`
 Initializes the memory system. Call **once** at startup.
-- `initial_size`: Hint for memory scavenger. Pass `0` for auto-sizing.
-- Claims available RAM between program end and stack.
+```c
+typedef struct {
+    void   *pool_addr;    // NULL = auto-detect
+    size_t  pool_size;    // 0 = auto-size
+    size_t  heap_size;    // managed heap size, 0 = default (4 MB)
+    size_t  stack_margin; // 0 = default (32 KB PC, 1 MB DC)
+} MemConfig;
 
-### `void Mem_InitEx(void *start, size_t size)`
-Initializes with a pre-allocated buffer.
-- `start`: Pointer to memory pool (32-byte aligned).
-- `size`: Pool size (min 64 KB).
-
-### `void Mem_InitManagedHeap(size_t size)`
-Initializes the managed heap (first-fit allocator) inside a "System" island.
-- Must call `Mem_Init` first (or pass `0` to auto-init).
-- `size`: Heap size. Defaults to 4 MB if 0.
+// Simple init with managed heap:
+Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(4) });
+```
 
 ### `void *Mem_Alloc(size_t size)`
 malloc replacement. Returns 32-byte aligned memory.
@@ -119,31 +118,21 @@ Store Queue copy. Same alignment requirements. On Linux: falls back to memcpy.
 
 ## Statistics
 
-### `void Mem_Stats(void)`
-Prints formatted report: total RAM, islands, managed heap usage.
+### `void Mem_Stats(FILE *out, int level)`
+Prints formatted report: total RAM, islands, managed heap usage, fragmentation.
+
+### `void Mem_GetStats(MemStats *stats)`
+### `void Mem_GetTagStats(MemStats *stats, int tag)`
+Fills a `MemStats` struct with current memory counters.
 
 ### `void Mem_DumpMap(void)`
-Platform-specific memory map dump (sbrk regions on DC, /proc/self/maps on Linux).
+Platform-specific memory map dump (color-coded map on DC, stub on Linux).
 
 ### `void Mem_DumpTag(int tag, size_t min_size)`
-Dumps managed heap blocks matching a tag.
+Dumps managed heap blocks matching a tag (first 8 bytes each).
 
 ### `size_t Mem_GetTotalRAM(void)`
 Returns total available RAM.
-
-### `size_t Mem_GetTotalUsed(void)`
-Returns total used memory across all islands.
-
-### `size_t Mem_GetIslandUsed(int tag)`
-### `size_t Mem_GetIslandCapacity(int tag)`
-### `size_t Mem_GetIslandFree(int tag)`
-Per-island query by tag.
-
-### `size_t Mem_GetUsedByTag(int tag)`
-Tagged usage across islands + managed heap.
-
-### `const char *mem_format_size(size_t bytes)`
-Human-readable size string (best-effist, 4-slot ring buffer).
 
 ---
 
@@ -155,6 +144,69 @@ Verifies guard patterns on all blocks. Returns number of corrupted blocks.
 
 ### `void Mem_Check(const char *label)`
 Full heap integrity check (magic, sentinel, canary, linkage). Aborts on corruption.
+
+### `int Mem_VerifyCanaries(const char *label)`
+Scans all managed blocks for dead canaries. Returns count of corrupted blocks.
+
+---
+
+## Debug Companion (`libramcast_debug`)
+
+Activated at link time: `-Wl,--whole-archive -lramcast_debug_pc -Wl,--no-whole-archive -lramcast_pc`.
+All functions in this section are no-ops when the debug library is not linked.
+
+### Log Levels
+```c
+#define RC_DBG_NONE  0
+#define RC_DBG_ERROR 1
+#define RC_DBG_WARN  2
+#define RC_DBG_INFO  3
+#define RC_DBG_TRACE 4
+```
+
+### `void Mem_SetDebugLevel(int level)`
+Set runtime log level. Messages above this level are suppressed.
+
+### `void Mem_SetDebugOutput(uint32_t flags)`
+Control output destination:
+```c
+#define RC_DBG_OUT_SERIAL  0x01  // stdout / dbgio_printf
+#define RC_DBG_OUT_FILE    0x02  // file on VMU/SD (DC) or /tmp (PC)
+#define RC_DBG_OUT_BOTH    0x03  // serial + file
+```
+
+### `void Mem_SetDebugFile(const char *path)`
+Set log file path (only used when `RC_DBG_OUT_FILE` is set).
+
+### `void Mem_SetDebugCallback(void (*fn)(int level, const char *msg))`
+Install a custom log handler. Called for every log message.
+
+### `void Mem_DebugCheck(void)`
+Full heap integrity scan with logging. Calls `Mem_Check` internally.
+
+### `void Mem_DebugLeakReport(void)`
+Lists all unfreed allocations with tag, size, `__FILE__:__LINE__` of allocation site. Uses an internal hash table (1024 slots).
+
+### `void Mem_DebugCanaryReport(void)`
+Scans all managed blocks for dead canaries and reports them.
+
+### `void Mem_DebugCrashDump(void)`
+Prints complete snapshot: pool info, all islands, managed heap summary, block counts, fragmentation. Useful for post-mortem analysis.
+
+### Debug Features Table
+
+| Feature | Flag (in `ramcast_dbg_flags`) | Description |
+|---------|------|-------------|
+| Canary | `RAMCAST_DBG_CANARY` | Writes `0xDEADCAFE` at end of each allocation, verified on free |
+| Fill | `RAMCAST_DBG_FILL` | `0xCD` on allocation, `0xFA` on free — detects UAF and uninit reads |
+| Track | `RAMCAST_DBG_TRACK` | Records every alloc/free for leak detection |
+| Logging | `RAMCAST_DBG_LOGGING` | Level-filtered logging with file:line info |
+
+All features are enabled by default when the debug library is linked. Fine-tune at runtime:
+```c
+Mem_SetDebugLevel(RC_DBG_TRACE);
+Mem_SetDebugOutput(RC_DBG_OUT_SERIAL);
+```
 
 ---
 

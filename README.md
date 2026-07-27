@@ -14,7 +14,8 @@
 - **Multi-Target Support**:
 	- `libramcast_dc.a` (DC): Store Queue burst writes for Dreamcast hardware and emulators.
 	- `libramcast_pc.a` (PC): Native Linux build with the same Island API. Perfect for GDB/Valgrind debugging.
-- **Safety First**: Optional canary guards (`0xDEADBEEF`) detect buffer overflows instantly.
+- **Safety First**: Canary guards (`0xDEADBEEF`, `0xDEADCAFE`) detect buffer overflows instantly.
+- **Debug Companion Library** (`libramcast_debug`): link-time activated layer with allocation tracking, leak detection, fill patterns (0xCD/0xFA), log levels, and crash/post-mortem dump. Zero overhead when not linked — all hooks resolve to weak no-ops in the base library.
 
 ![Store Queue Benchmark](docs/sq_bench.png)
 
@@ -29,32 +30,43 @@
 
 ## 🛠️ Usage
 
-### 1. Installation (KOS Addons)
-To install `ramcast` into your KallistiOS environment:
+### 1. Build
 
 ```bash
-# Clone the repository
 git clone https://github.com/Shockblast/ramcast
 cd ramcast
 
-# Build for Dreamcast and Install
-make install
+# PC (64-bit) — builds base + debug companion
+./ramcast pc
 
-# Build for PC (Native Host)
+# Dreamcast — builds base + debug companion
+./ramcast dc
+
+# Base-only (no debug lib): use make directly
 make pc
 ```
 
-This will generate the following libraries in `lib/` (installed to `$KOS_BASE/addons/`):
-- `libramcast_dc.a` (Dreamcast variant with SQ)
-- `libramcast_pc.a` (Native PC variant)
+This generates:
+- `lib/libramcast_pc.a` / `libramcast_dc.a` — base allocator
+- `lib/libramcast_debug_pc.a` / `libramcast_debug_dc.a` — debug companion
 
-Headers will be copied to `$KOS_BASE/addons/include/`.
+Headers are at `include/ramcast/`.
 
-### 2. Linking in Your Project
-Add `ramcast` to your project's `Makefile`:
+### 2. Linking
 
+**Production (base only, zero overhead):**
 ```makefile
+# Dreamcast
 KOS_LIBS += -lramcast_dc
+
+# Linux
+LDFLAGS += -lramcast_pc
+```
+
+**Debug (with canaries, leak tracking, crash dump):**
+```makefile
+# Link debug lib FIRST with --whole-archive
+LDFLAGS += -Wl,--whole-archive -lramcast_debug_pc -Wl,--no-whole-archive -lramcast_pc
 ```
 
 ### 3. Code Example
@@ -63,40 +75,62 @@ KOS_LIBS += -lramcast_dc
 #include <ramcast.h>
 
 int main() {
-		// 1. Initialize the system (DC: 0 = all RAM, PC: specify size)
-		Mem_Init(MEM_MB(16)); 
+    // 1. Initialize with managed heap
+    Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(4) });
 
-		// 2. Create an Island for Level Data
-		mem_island_t level_pool = Mem_CreateIsland("Level1", MEM_MB(2), RC_TAG_LEVEL);
+    // 2. Create an Island for Level Data
+    ramcast_island_t level = Mem_CreateIsland("Level1", RAMCAST_MB(2), RC_TAG_USER_BASE + 1, ISL_STATIC);
 
-		// 3. Allocate from the Island (Lightning Fast!)
-		void *buffer = Mem_IslandAlloc(level_pool, MEM_KB(64));
+    // 3. Allocate from the Island (lightning fast!)
+    void *buf = Mem_IslandAlloc(level, RAMCAST_KB(64));
 
-		// 4. Use Hardware Accelerated Zeroing
-		Mem_ZeroSQ(buffer, MEM_KB(64));
+    // 4. Hardware-accelerated zeroing
+    Mem_ZeroSQ(buf, RAMCAST_KB(64));
 
+    // 5. When the level ends, reset the island instantly (O(1))
+    Mem_ClearIsland(level);
 
-		// 5. When level is done, reset instantly (O(1))
-		Mem_ResetIsland(level_pool);
-
-		return 0;
+    return 0;
 }
+```
+
+### 4. Debug Companion
+
+When linked with `libramcast_debug`, you get runtime-configurable debugging:
+
+```c
+#include <ramcast.h>
+
+Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(4) });
+
+// Control verbosity at runtime
+Mem_SetDebugLevel(RC_DBG_TRACE);   // show everything
+Mem_SetDebugLevel(RC_DBG_WARN);    // only warnings and errors
+
+// Manual checks
+Mem_DebugCheck();      // full heap integrity scan + canaries
+Mem_DebugLeakReport(); // list unfreed allocations with caller info
+Mem_DebugCrashDump();  // snapshot of all islands and heap state
+
+// Redirect output
+Mem_SetDebugOutput(RC_DBG_OUT_BOTH);       // serial + file
+Mem_SetDebugFile("/pc/logs/ramcast.log");
 ```
 
 ---
 
 ## ⚙️ Configuration
 
-You can customize `ramcast` by editing `config.mk` (copy from `config.mk.example`) or passing flags to `make`.
-> **Pro Tip**: Copy `config.mk.example` to `config.mk` to override options locally without modifying tracked files.
+Customize via `config.mk` (copy from `config.mk.example`) or `make` flags.
 
-| Flag               | Default    | Description                                                           |
-| ------------------ | ---------- | --------------------------------------------------------------------- |
-| `USE_SQ`           | `yes`      | Set to `no` to disable Store Queue writes (debugging only).           |
-| `WITH_GUARDS`      | `yes`      | Enables memory corruption detection (Canaries).                       |
-| `DEBUG`            | `no`       | Builds with debug symbols (`-g`).                                     |
-| `WITH_MEM_LOGGING` | `no`       | Enables verbose memory logging (significant performance impact).       |
+| Flag | Default | Description |
+|------|---------|-------------|
+| `BUILD` | `release` | `release` (`-O2`) or `debug` (`-O0 -g`) |
+| `USE_SH4ZAM` | `yes` | Enable SH4ZAM optimized memcpy on Dreamcast |
+| `USE_SQ` | `yes` | Store Queue writes (Dreamcast only) |
+| `WITH_MEM_LOGGING` | `no` | Enable `RAMCAST_LOG()` in base library (debug companion has logging always on) |
 
+**Debug companion** (`libramcast_debug`) is built with `./ramcast pc` / `./ramcast dc`. Use `make pc` for base-only without debug lib.
 ---
 
 ## 📄 License
