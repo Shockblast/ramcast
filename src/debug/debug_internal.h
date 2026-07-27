@@ -5,6 +5,11 @@
 #include <stdint.h>
 #include <ramcast/ramcast.h>
 
+#ifdef PLATFORM_DREAMCAST
+#include <arch/arch.h>
+#include <kos/dbgio.h>
+#endif
+
 #define DEBUG_TRACKER_BUCKETS 1024
 #define DEBUG_TRACKER_INVALID 0xFFFFFFFF
 
