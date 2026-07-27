@@ -37,6 +37,8 @@ RAMCAST_ATTR_COLD ramcast_island_t Mem_CreateIsland(const char *name, size_t siz
 	/* Write guard patterns */
 	ramcast_write_guards((uint32_t *)(island->base - RAMCAST_ISLAND_GUARD_SIZE), RAMCAST_ISLAND_GUARD_SIZE / 4);
 	ramcast_write_guards((uint32_t *)(island->base + size), RAMCAST_ISLAND_GUARD_SIZE / 4);
+	ramcast_debug_guard_set((uint32_t *)(island->base - RAMCAST_ISLAND_GUARD_SIZE), RAMCAST_ISLAND_GUARD_SIZE / 4);
+	ramcast_debug_guard_set((uint32_t *)(island->base + size), RAMCAST_ISLAND_GUARD_SIZE / 4);
 
 	/* Advance floor */
 	ramcast_current_floor += total_needed;
@@ -103,6 +105,10 @@ RAMCAST_ATTR_HOT void Mem_ClearIsland(ramcast_island_t island) {
 		!ramcast_check_guards((uint32_t *)(island->base + island->size), RAMCAST_ISLAND_GUARD_SIZE / 4)) {
 		RAMCAST_LOG("[RAMCAST CRITICAL] Island '%s' guards corrupted before clear!\n", island->name);
 	}
+	ramcast_debug_guard_verify((uint32_t *)(island->base - RAMCAST_ISLAND_GUARD_SIZE),
+	                           RAMCAST_ISLAND_GUARD_SIZE / 4, island->name, "START");
+	ramcast_debug_guard_verify((uint32_t *)(island->base + island->size),
+	                           RAMCAST_ISLAND_GUARD_SIZE / 4, island->name, "END");
 
 	island->used = 0;
 	/* Also reset fallback? No, keep the link. */

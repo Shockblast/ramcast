@@ -4,12 +4,10 @@
 #include <stdint.h>
 
 #define RAMCAST_GUARD_PATTERN 0xDEADBEEF
-
-#ifndef RAMCAST_CANARY_ENABLED
-#define RAMCAST_CANARY_ENABLED 0
-#endif
 #define RAMCAST_CANARY_VALUE   0xDEADCAFE
 #define RAMCAST_CANARY_SIZE    4
+
+#define RAMCAST_CANARY_ENABLED 1
 
 static RAMCAST_INLINE void ramcast_write_guards(uint32_t *dest, size_t count) {
 	while (count >= 4) {

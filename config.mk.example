@@ -19,3 +19,8 @@ USE_SH4ZAM := yes
 # Memory logging (lighter library if 'no')
 # When 'no', RAMCAST_LOG() becomes a no-op and the library has zero logging overhead
 WITH_MEM_LOGGING := no
+
+# Debug library targets (separate companion library)
+# Build with: make debug_pc / debug_pc32 / debug_dc
+# Link with: -Wl,--whole-archive -lramcast_debug_pc -Wl,--no-whole-archive -lramcast_pc
+# The debug lib provides: canaries, guards, fill patterns, alloc tracking, leak detection

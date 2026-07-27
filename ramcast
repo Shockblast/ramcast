@@ -26,6 +26,11 @@ Commands:
   test             Build DC test binaries
   test-pc          Build and run PC-native tests (64-bit)
   test-pc32        Build and run PC-native tests (32-bit)
+  debug-pc         Build base + debug libraries (64-bit)
+  debug-pc32       Build base + debug libraries (32-bit)
+  debug-dc         Build base + debug libraries (Dreamcast)
+  debug-test-pc    Build and run debug tests (64-bit)
+  debug-test-pc32  Build and run debug tests (32-bit)
   demo-pc          Build and run PC demo (64-bit)
   demo-pc32        Build and run PC demo (32-bit)
   pc               Build PC library (libramcast_pc.a)
@@ -53,10 +58,12 @@ Compile location is set in config.sh via COMPILE_HOST (0=container, 1=host).
 Override at runtime: COMPILE_HOST=1 ./ramcast pc32
 
 Examples:
-  ./ramcast pc                  # Build PC library
-  ./ramcast dc                  # Build DC library
-  ./ramcast test-pc --debug     # Build & run PC tests with debug
-  COMPILE_HOST=1 ./ramcast pc   # Build PC lib directly on host
+  ./ramcast pc                      # Build PC library
+  ./ramcast dc                      # Build DC library
+  ./ramcast debug-pc                # Build PC lib + debug companion
+  ./ramcast debug-test-pc --debug   # Build & run debug tests
+  ./ramcast test-pc --debug         # Build & run PC tests with debug
+  COMPILE_HOST=1 ./ramcast pc       # Build PC lib directly on host
 EOF
 }
 
@@ -100,6 +107,39 @@ task_pc32() {
 	run_make pc32
 	print_header "Done!"
 	ls -lh lib/libramcast_pc32.a
+}
+
+task_debug_pc() {
+	print_header "Building PC library + debug companion (64-bit)..."
+	run_make debug_pc
+	print_header "Done!"
+	ls -lh lib/libramcast_pc.a lib/libramcast_debug_pc.a
+}
+
+task_debug_pc32() {
+	print_header "Building PC 32-bit library + debug companion..."
+	run_make debug_pc32
+	print_header "Done!"
+	ls -lh lib/libramcast_pc32.a lib/libramcast_debug_pc32.a
+}
+
+task_debug_dc() {
+	print_header "Building DC library + debug companion..."
+	run_make debug_dc
+	print_header "Done!"
+	ls -lh lib/libramcast_dc.a lib/libramcast_debug_dc.a
+}
+
+task_debug_test_pc() {
+	print_header "Building and running PC debug tests..."
+	run_make test_debug_pc
+	print_header "Debug tests complete!"
+}
+
+task_debug_test_pc32() {
+	print_header "Building and running PC 32-bit debug tests..."
+	run_make test_debug_pc32
+	print_header "32-bit debug tests complete!"
 }
 
 task_test_pc() {
@@ -220,12 +260,17 @@ case "$CMD" in
 	test)    task_test ;;
 	test-pc) task_test_pc ;;
 	test-pc32) task_test_pc32 ;;
+	debug-pc) task_debug_pc ;;
+	debug-pc32) task_debug_pc32 ;;
+	debug-dc) task_debug_dc ;;
+	debug-test-pc) task_debug_test_pc ;;
+	debug-test-pc32) task_debug_test_pc32 ;;
 	example) task_example ;;
 	demo-pc) task_demo_pc ;;
 	demo-pc32) task_demo_pc32 ;;
 	pc)      task_pc ;;
 	pc32)    task_pc32 ;;
-	all)     task_all ;;
+	all)     task_all ;; 
 	install)      task_install ;;
 	install-dreamcast)   task_install_dreamcast ;;
 	install-linux)   task_install_linux ;;
@@ -247,6 +292,13 @@ case "$CMD" in
 		echo ""
 		echo "--- Build (config.mk) ---"
 		print_info "Run 'make config' for build settings"
+		echo ""
+		echo "Debug targets:"
+		echo "  ./ramcast debug-pc        Build + debug lib (64-bit)"
+		echo "  ./ramcast debug-pc32      Build + debug lib (32-bit)"
+		echo "  ./ramcast debug-dc        Build + debug lib (Dreamcast)"
+		echo "  ./ramcast debug-test-pc   Run debug tests (64-bit)"
+		echo "  ./ramcast debug-test-pc32 Run debug tests (32-bit)"
 		;;
 	help|--help|-h) show_help ;;
 	*) print_error "Unknown: $CMD"; show_help; exit 1 ;;

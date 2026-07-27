@@ -217,12 +217,10 @@ RAMCAST_ATTR_COLD void Mem_Check(const char *label) {
 		curr = curr->next;
 	}
 
-#if RAMCAST_CANARY_ENABLED
 	if (Mem_VerifyCanaries(label) > 0) {
 		RAMCAST_UNLOCK();
 		RAMCAST_ERROR(1, "Canary corruption detected.\n");
 	}
-#endif
 
 	RAMCAST_UNLOCK();
 }

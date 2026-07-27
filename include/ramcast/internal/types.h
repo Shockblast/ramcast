@@ -80,11 +80,14 @@ extern size_t ramcast_stack_margin;
 #define RAMCAST_PREFETCH_ALLOC_TARGET(uni) \
 	ram_pref((char *)(uni)->base + (uni)->used)
 
-void Mem_Check(const char *label);
+extern int ramcast_dbg_flags;
+#define RAMCAST_DBG_CANARY  0x01
+#define RAMCAST_DBG_FILL    0x02
+#define RAMCAST_DBG_TRACK   0x04
+#define RAMCAST_DBG_LOGGING 0x08
 
-#if RAMCAST_CANARY_ENABLED
-int Mem_VerifyCanaries(const char *label);
-#endif
+void Mem_Check(const char *label);
+int  Mem_VerifyCanaries(const char *label);
 
 const char *mem_format_size(size_t bytes);
 float mem_percentage(size_t part, size_t total);

@@ -77,6 +77,7 @@ LIB_C_OBJS_COMMON := src/core.o \
                      src/managed.o \
                      src/stats.o \
                      src/audit.o \
+                     src/debug_stubs.o \
                      src/platform/dispatch.o
 
 # Platform-specific source files
@@ -156,6 +157,22 @@ TARGET_HW  := $(LIB_DIR)/libramcast_dc.a
 TARGET_PC  := $(LIB_DIR)/libramcast_pc.a
 TARGET_PC32 := $(LIB_DIR)/libramcast_pc32.a
 
+# Debug library sources
+DEBUG_OBJS := src/debug/debug.o \
+              src/debug/log.o \
+              src/debug/canary.o \
+              src/debug/track.o \
+              src/debug/crash.o \
+              src/debug/guard.o
+
+DEBUG_OBJS_PC   := $(addprefix $(BUILD_PC)/,$(DEBUG_OBJS))
+DEBUG_OBJS_PC32 := $(addprefix $(BUILD_PC32)/,$(DEBUG_OBJS))
+DEBUG_OBJS_HW   := $(addprefix $(BUILD_HW)/,$(DEBUG_OBJS))
+
+TARGET_DEBUG_PC   := $(LIB_DIR)/libramcast_debug_pc.a
+TARGET_DEBUG_PC32 := $(LIB_DIR)/libramcast_debug_pc32.a
+TARGET_DEBUG_DC   := $(LIB_DIR)/libramcast_debug_dc.a
+
 # ------------------------------------------------------ #
 # Default                                                 #
 # ------------------------------------------------------ #
@@ -223,8 +240,63 @@ $(TARGET_PC32): $(OBJS_PC32)
 
 pc32: $(TARGET_PC32)
 
+# ------------------------------------------------------ #
+# Debug Library (PC) — always logging ON                  #
+# ------------------------------------------------------ #
+DEBUG_PC_CFLAGS := $(subst -DWITH_MEM_LOGGING=0,-DWITH_MEM_LOGGING=1,$(PC_CFLAGS))
+
+$(BUILD_PC)/src/debug/%.o: src/debug/%.c
+	$(call print_cmd,CC[DBG],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)gcc -c $(DEBUG_PC_CFLAGS) -MMD -MP -o $@ $<
+
+$(TARGET_DEBUG_PC): $(DEBUG_OBJS_PC)
+	$(call print_cmd,AR[PC_DBG],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)ar rcs $@ $^
+
+debug_pc: $(TARGET_PC) $(TARGET_DEBUG_PC)
+
+# ------------------------------------------------------ #
+# Debug Library (PC 32-bit)                               #
+# ------------------------------------------------------ #
+DEBUG_PC32_CFLAGS := $(subst -DWITH_MEM_LOGGING=0,-DWITH_MEM_LOGGING=1,$(PC32_CFLAGS))
+
+$(BUILD_PC32)/src/debug/%.o: src/debug/%.c
+	$(call print_cmd,CC[DBG32],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)gcc -c $(DEBUG_PC32_CFLAGS) -MMD -MP -o $@ $<
+
+$(TARGET_DEBUG_PC32): $(DEBUG_OBJS_PC32)
+	$(call print_cmd,AR[PC32_DBG],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)ar rcs $@ $^
+
+debug_pc32: $(TARGET_PC32) $(TARGET_DEBUG_PC32)
+
 ifdef KOS_AVAILABLE
 dc: $(TARGET_HW)
+endif
+
+# ------------------------------------------------------ #
+# DC Debug Library                                        #
+# ------------------------------------------------------ #
+ifdef KOS_AVAILABLE
+DEBUG_HW_CFLAGS := $(subst -DWITH_MEM_LOGGING=0,-DWITH_MEM_LOGGING=1,$(HW_CFLAGS))
+
+$(BUILD_HW)/src/debug/%.o: src/debug/%.c
+	$(call print_cmd,CC[DBG_DC],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) -c $(DEBUG_HW_CFLAGS) -MMD -MP -o $@ $<
+
+$(TARGET_DEBUG_DC): $(DEBUG_OBJS_HW)
+	$(call print_cmd,AR[DC_DBG],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_AR) rcs $@ $^
+	$(call print_cmd,STRIP,$@)
+	$(Q)$(KOS_STRIP) -g $@
+
+debug_dc: $(TARGET_HW) $(TARGET_DEBUG_DC)
 endif
 
 # ------------------------------------------------------ #
@@ -309,6 +381,43 @@ $(BIN_DIR)/linux32/%_pc32: tests/%.c $(TARGET_PC32)
 	$(call print_cmd,CC[PC32_TEST],$<)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)gcc $(PC32_CFLAGS) -o $@ $< $(PC32_LDFLAGS)
+
+# ------------------------------------------------------ #
+# PC Debug Tests                                           #
+# ------------------------------------------------------ #
+DEBUG_PC_LDFLAGS := -Wl,--whole-archive -L$(LIB_DIR) -lramcast_debug_pc -Wl,--no-whole-archive -L$(LIB_DIR) -lramcast_pc -pthread
+
+test_debug_pc: $(TARGET_DEBUG_PC) $(TARGET_PC)
+	@echo "====> Running PC debug tests..."
+	$(Q)mkdir -p $(BIN_DIR)/linux
+	$(Q)gcc $(PC_CFLAGS) -o $(BIN_DIR)/linux/test_debug_pc tests/test_debug.c $(DEBUG_PC_LDFLAGS)
+	$(Q)echo "  [RUN] $(BIN_DIR)/linux/test_debug_pc"
+	$(Q)timeout 5 stdbuf -oL -eL $(BIN_DIR)/linux/test_debug_pc 2>&1; \
+		rc=$$?; \
+		if [ $$rc -eq 124 ]; then \
+			echo "  [PASS] test_debug_pc (infinite loop = test complete)"; \
+		elif [ $$rc -eq 0 ]; then \
+			echo "  [PASS] test_debug_pc"; \
+		else \
+			echo "  [FAIL] test_debug_pc (exit $$rc)"; \
+		fi
+
+DEBUG_PC32_LDFLAGS := -m32 -Wl,--whole-archive -L$(LIB_DIR) -lramcast_debug_pc32 -Wl,--no-whole-archive -L$(LIB_DIR) -lramcast_pc32 -pthread
+
+test_debug_pc32: $(TARGET_DEBUG_PC32) $(TARGET_PC32)
+	@echo "====> Running PC 32-bit debug tests..."
+	$(Q)mkdir -p $(BIN_DIR)/linux32
+	$(Q)gcc $(PC32_CFLAGS) -o $(BIN_DIR)/linux32/test_debug_pc32 tests/test_debug.c $(DEBUG_PC32_LDFLAGS)
+	$(Q)echo "  [RUN] $(BIN_DIR)/linux32/test_debug_pc32"
+	$(Q)timeout 5 stdbuf -oL -eL $(BIN_DIR)/linux32/test_debug_pc32 2>&1; \
+		rc=$$?; \
+		if [ $$rc -eq 124 ]; then \
+			echo "  [PASS] test_debug_pc32 (infinite loop = test complete)"; \
+		elif [ $$rc -eq 0 ]; then \
+			echo "  [PASS] test_debug_pc32"; \
+		else \
+			echo "  [FAIL] test_debug_pc32 (exit $$rc)"; \
+		fi
 
 # ------------------------------------------------------ #
 # PC Demo                                                 #
@@ -425,6 +534,12 @@ config:
 	@echo "BIN_DIR:        $(BIN_DIR)"
 	@echo "INC_DIR:        $(INC_DIR)"
 	@echo "KOS_BASE:       $(KOS_BASE)"
+	@echo ""
+	@echo "Debug targets:"
+	@echo "  make debug_pc      - Build ramcast + debug lib (64-bit)"
+	@echo "  make debug_pc32    - Build ramcast + debug lib (32-bit)"
+	@echo "  make debug_dc      - Build ramcast + debug lib (Dreamcast, needs KOS)"
+	@echo "  make test_debug_pc - Build + run debug tests (64-bit)"
 
 clean:
 	@echo "====> Cleaning..."
@@ -438,4 +553,4 @@ cleanall: clean
 -include $(BUILD_DIR)/*.d
 -include $(BUILD_DIR)/**/*.d
 
-.PHONY: all pc pc32 test test_pc test_pc32 example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_all check config clean cleanall
+.PHONY: all pc pc32 test test_pc test_pc32 example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_all check config clean cleanall debug_pc debug_pc32 debug_dc test_debug_pc test_debug_pc32

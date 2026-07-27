@@ -13,9 +13,8 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 
 	if (size < RAMCAST_CACHE_LINE) size = RAMCAST_CACHE_LINE;
 	
-#if RAMCAST_CANARY_ENABLED
-	size += RAMCAST_CANARY_SIZE;
-#endif
+	if (ramcast_dbg_flags & RAMCAST_DBG_CANARY)
+		size += RAMCAST_CANARY_SIZE;
 	
 	if (size > (size_t)-(int)RAMCAST_CACHE_LINE) {
 		RAMCAST_LOG("Mem_Alloc: Size %u too big!\n", (unsigned int)size);
@@ -76,9 +75,9 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	
 	void *ptr = (void *)(best + 1);
 
-#if RAMCAST_CANARY_ENABLED
-	*(uint32_t *)((uint8_t *)ptr + best->size - RAMCAST_CANARY_SIZE) = RAMCAST_CANARY_VALUE;
-#endif
+	ramcast_debug_fill_init(ptr, best->size);
+	ramcast_debug_canary_set(ptr, best->size);
+	ramcast_debug_track_alloc(ptr, best->size, tag, __FILE__, __LINE__);
 	
 	return ptr;
 }
@@ -195,16 +194,14 @@ bool ramcast_free_locked(void *ptr) {
 		return false;
 	}
 
-#if RAMCAST_CANARY_ENABLED
-	uint32_t canary = *(uint32_t *)((uint8_t *)ptr + block->size - RAMCAST_CANARY_SIZE);
-	if (RAMCAST_UNLIKELY(canary != RAMCAST_CANARY_VALUE)) {
-		RAMCAST_ERROR(1, "CANARY DEAD at %p! Overflow in Tag %d\n", ptr, block->tag);
-	}
-#endif
+	ramcast_debug_canary_verify(ptr, block->size);
 
 	if (RAMCAST_UNLIKELY(block->free)) {
 		return false;
 	}
+
+	ramcast_debug_track_free(ptr);
+	ramcast_debug_fill_dead(ptr, block->size);
 
 	block->free = 1;
 	block->tag = RC_TAG_NONE;
@@ -300,9 +297,9 @@ void Mem_FreeTag(int tag) {
 	MANAGED_UNLOCK();
 }
 /* Canary Verification */
-#if RAMCAST_CANARY_ENABLED
 RAMCAST_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
 	int dead_count = 0;
+	if (!(ramcast_dbg_flags & RAMCAST_DBG_CANARY)) return 0;
 	ramcast_block_t *block = ramcast_fast_head;
 	while(block) {
 		if (!block->free && block->size >= RAMCAST_CANARY_SIZE) {
@@ -318,5 +315,4 @@ RAMCAST_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
 	}
 	return dead_count;
 }
-#endif
 

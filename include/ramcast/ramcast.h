@@ -12,6 +12,7 @@
 #include "internal/config.h"
 #include "internal/canary.h"
 #include "internal/audit.h"
+#include "ramcast_debug.h"
 
 #if defined(PLATFORM_DREAMCAST)
 #  include "dreamcast/internal/sh4.h"

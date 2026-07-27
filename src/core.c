@@ -21,6 +21,8 @@ int ram_irq_depth = 0;
 uint32_t ram_irq_saved_sr = 0;
 #endif
 
+int ramcast_dbg_flags = 0;
+
 /* Configuration Globals */
 size_t ramcast_stack_margin = RAMCAST_DEFAULT_STACK_MARGIN;
 
@@ -86,14 +88,8 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 	ramcast_island_head = NULL;
 	ramcast_island_tail = NULL;
 
-	RAMCAST_LOG("[RAMCAST] Initializing heap (%u MB)... Canary: %s\n",
-		(unsigned int)(ramcast_pool_total / RAMCAST_MB(1)),
-#if RAMCAST_CANARY_ENABLED
-		"ENABLED"
-#else
-		"DISABLED"
-#endif
-	);
+	RAMCAST_LOG("[RAMCAST] Initializing heap (%u MB)...\n",
+		(unsigned int)(ramcast_pool_total / RAMCAST_MB(1)));
 
 #ifdef PLATFORM_LINUX
 	platform_mutex_init();
@@ -101,6 +97,8 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 
 	if (config->heap_size)
 		init_managed_heap(config->heap_size);
+
+	ramcast_debug_lifecycle_init();
 }
 
 /* Optimized Memory Operations Wrappers */
@@ -203,9 +201,8 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 
 	for (int i = 0; i < count; i++) {
 		size_t wipe_size = sizes[i];
-#if RAMCAST_CANARY_ENABLED
-		if (wipe_size >= RAMCAST_CANARY_SIZE) wipe_size -= RAMCAST_CANARY_SIZE;
-#endif
+		if ((ramcast_dbg_flags & RAMCAST_DBG_CANARY) && wipe_size >= RAMCAST_CANARY_SIZE)
+			wipe_size -= RAMCAST_CANARY_SIZE;
 		Mem_ZeroSQ(ptrs[i], wipe_size);
 		ramcast_free_locked(ptrs[i]);
 	}
