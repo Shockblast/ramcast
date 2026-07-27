@@ -222,6 +222,8 @@ $(TARGET_PC): $(OBJS_PC)
 	$(call print_cmd,AR[PC],$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)ar rcs $@ $^
+	$(call print_cmd,STRIP,$@)
+	$(Q)strip -g $@
 
 pc: $(TARGET_PC)
 
@@ -237,6 +239,8 @@ $(TARGET_PC32): $(OBJS_PC32)
 	$(call print_cmd,AR[PC32],$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)ar rcs $@ $^
+	$(call print_cmd,STRIP,$@)
+	$(Q)strip -g $@
 
 pc32: $(TARGET_PC32)
 
@@ -254,6 +258,8 @@ $(TARGET_DEBUG_PC): $(DEBUG_OBJS_PC)
 	$(call print_cmd,AR[PC_DBG],$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)ar rcs $@ $^
+	$(call print_cmd,STRIP,$@)
+	$(Q)strip -g $@
 
 debug_pc: $(TARGET_PC) $(TARGET_DEBUG_PC)
 
@@ -271,6 +277,8 @@ $(TARGET_DEBUG_PC32): $(DEBUG_OBJS_PC32)
 	$(call print_cmd,AR[PC32_DBG],$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)ar rcs $@ $^
+	$(call print_cmd,STRIP,$@)
+	$(Q)strip -g $@
 
 debug_pc32: $(TARGET_PC32) $(TARGET_DEBUG_PC32)
 
@@ -460,11 +468,16 @@ install_dreamcast: $(TARGET_HW)
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include/ramcast
 	$(Q)cp -r $(INC_DIR)/ramcast/. $(KOS_ADDONS_DIR)/include/ramcast/
 	$(Q)cp $(TARGET_HW) $(KOS_ADDONS_DIR)/lib/dreamcast/
+	$(Q)if [ -f $(TARGET_DEBUG_DC) ]; then \
+		cp $(TARGET_DEBUG_DC) $(KOS_ADDONS_DIR)/lib/dreamcast/; \
+		echo "  + debug lib installed"; \
+	fi
 	@echo "Installed! Library + full header tree (public + internal)."
 
 uninstall_dreamcast:
 	@echo "====> Uninstalling ramcast (Dreamcast) from $(KOS_ADDONS_DIR)..."
 	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast_dc.a
+	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast_debug_dc.a
 	$(Q)rm -rf $(KOS_ADDONS_DIR)/include/ramcast
 	@echo "Uninstalled! Library + header tree removed."
 
@@ -486,6 +499,10 @@ install_linux: $(TARGET_PC)
 	@echo "====> Installing ramcast (Linux 64-bit) to $(INSTALL_PC_LIB_DIR)..."
 	$(Q)mkdir -p $(INSTALL_PC_LIB_DIR) $(INSTALL_PC_INC_DIR)/ramcast
 	$(Q)cp $(TARGET_PC) $(INSTALL_PC_LIB_DIR)/libramcast_pc.a
+	$(Q)if [ -f $(TARGET_DEBUG_PC) ]; then \
+		cp $(TARGET_DEBUG_PC) $(INSTALL_PC_LIB_DIR)/; \
+		echo "  + debug lib installed"; \
+	fi
 	$(Q)cp -r $(INC_DIR)/ramcast/. $(INSTALL_PC_INC_DIR)/ramcast/
 	@echo "Installed! Library + full header tree (public + internal)."
 
@@ -493,12 +510,17 @@ uninstall_linux:
 	@echo "====> Uninstalling ramcast (Linux 64-bit) from $(INSTALL_PC_LIB_DIR)..."
 	@echo "  Note: Headers are shared with 32-bit. Use 'uninstall_all' to remove everything."
 	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast_pc.a
+	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast_debug_pc.a
 	@echo "Removed library. (Headers still in place.)"
 
 install_linux32: $(TARGET_PC32)
 	@echo "====> Installing ramcast (Linux 32-bit) to $(INSTALL_PC_LIB_DIR)..."
 	$(Q)mkdir -p $(INSTALL_PC_LIB_DIR) $(INSTALL_PC_INC_DIR)/ramcast
 	$(Q)cp $(TARGET_PC32) $(INSTALL_PC_LIB_DIR)/libramcast_pc32.a
+	$(Q)if [ -f $(TARGET_DEBUG_PC32) ]; then \
+		cp $(TARGET_DEBUG_PC32) $(INSTALL_PC_LIB_DIR)/; \
+		echo "  + debug lib installed"; \
+	fi
 	$(Q)cp -r $(INC_DIR)/ramcast/. $(INSTALL_PC_INC_DIR)/ramcast/
 	@echo "Installed! Library + full header tree (public + internal)."
 
@@ -506,6 +528,7 @@ uninstall_linux32:
 	@echo "====> Uninstalling ramcast (Linux 32-bit) from $(INSTALL_PC_LIB_DIR)..."
 	@echo "  Note: Headers are shared with 64-bit. Use 'uninstall_all' to remove everything."
 	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast_pc32.a
+	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast_debug_pc32.a
 	@echo "Removed library. (Headers still in place.)"
 
 install_all: install_dreamcast install_linux install_linux32
