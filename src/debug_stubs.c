@@ -101,3 +101,10 @@ ramcast_debug_crash_dump(const char *trigger)
 {
 	(void)trigger;
 }
+
+RAMCAST_ATTR_COLD
+void __attribute__((weak))
+Mem_DebugSnapshot(const char *path)
+{
+	(void)path;
+}

@@ -10,7 +10,7 @@
 #include <kos/dbgio.h>
 #endif
 
-#define DEBUG_TRACKER_BUCKETS 1024
+#define DEBUG_TRACKER_BUCKETS 8192
 #define DEBUG_TRACKER_INVALID 0xFFFFFFFF
 
 typedef struct {

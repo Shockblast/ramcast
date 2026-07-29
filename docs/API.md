@@ -86,6 +86,77 @@ Links a secondary island for overflow. If primary is full, fallback is tried.
 ### `void Mem_DestroyIsland(mem_island_t island)`
 Releases island memory back to the pool.
 
+### `void Mem_IslandLock(ramcast_island_t island)`
+Lock island: prevents `Mem_BufferCreate` and `Mem_BufferDestroy` on this island.
+Existing buffers remain readable/writable.
+
+### `void Mem_IslandUnlock(ramcast_island_t island)`
+Unlock island: re-enables Create/Destroy.
+
+---
+
+## Named Buffers (Buffer API)
+
+Buffers provide named, taggable regions within islands (STATIC) or managed heap (DYNAMIC).
+
+### STATIC Buffers (Island-backed)
+
+#### `ramcast_buffer_t Mem_BufferCreate(ramcast_island_t island, const char *name, size_t size, int tag)`
+Creates a fixed-size buffer inside an island. Returns NULL if no space.
+- Activates `buffer_mode` on the island on first creation.
+- Data pointer is always 32-byte aligned.
+- Pop-last: destroying the last buffer reclaims its space.
+
+### DYNAMIC Buffers (Managed-heap-backed)
+
+#### `ramcast_buffer_t Mem_BufferCreateDynamic(const char *name, size_t initial_size, size_t max_size, int tag)`
+Creates a resizable buffer backed by the managed heap.
+- Header lives in Internal Island.
+- `max_size`: hard limit for growth. 0 = unlimited.
+
+### Accessors
+
+#### `void *Mem_BufferData(ramcast_buffer_t buf)`
+#### `const char *Mem_BufferName(ramcast_buffer_t buf)`
+#### `size_t Mem_BufferSize(ramcast_buffer_t buf)`
+#### `size_t Mem_BufferCapacity(ramcast_buffer_t buf)`
+#### `int Mem_BufferTag(ramcast_buffer_t buf)`
+#### `ramcast_buf_type_t Mem_BufferType(ramcast_buffer_t buf)`
+#### `ramcast_island_t Mem_BufferIsland(ramcast_buffer_t buf)`
+Returns the owning island (NULL for DYNAMIC).
+
+### Operations
+
+#### `void Mem_BufferLoad(ramcast_buffer_t buf, const void *data, size_t size)`
+Copies data into the buffer. Clamps to buffer size.
+
+#### `void Mem_BufferZero(ramcast_buffer_t buf)`
+Zeros the entire buffer.
+
+#### `void Mem_BufferFill(ramcast_buffer_t buf, uint8_t val)`
+Fills the buffer with a byte pattern.
+
+#### `int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size)`
+Resizes buffer. DYNAMIC: always works (up to max_size). STATIC: only if buffer is the last one in the island. Returns 0 on success, -1 on failure.
+
+#### `void Mem_BufferDestroy(ramcast_buffer_t buf)`
+Destroys buffer. STATIC: marks invalid; if it's the last buffer, bumps pointer back. DYNAMIC: frees managed heap memory.
+
+### Navigation
+
+#### `ramcast_buffer_t Mem_BufferFirst(ramcast_island_t island)`
+#### `ramcast_buffer_t Mem_BufferNext(ramcast_buffer_t buf)`
+#### `ramcast_buffer_t Mem_BufferFind(ramcast_island_t island, const char *name)`
+#### `int Mem_BufferCount(ramcast_island_t island)`
+
+### Dump
+
+#### `void Mem_DumpBuffers(ramcast_island_t island)`
+Prints all buffers in a specific island (uses `RAMCAST_LOG`).
+
+#### `void Mem_DumpAllBuffers(void)`
+Prints all buffers across all islands plus DYNAMIC buffers.
+
 ---
 
 ## Optimized Memory Operations
@@ -192,6 +263,13 @@ Scans all managed blocks for dead canaries and reports them.
 
 ### `void Mem_DebugCrashDump(void)`
 Prints complete snapshot: pool info, all islands, managed heap summary, block counts, fragmentation. Useful for post-mortem analysis.
+
+### `void Mem_DebugSnapshot(const char *path)`
+Writes complete ramcast state to a binary file for offline inspection.
+**PC only** (Dreamcast pending).
+- File format: `"RCMP"` magic header + section-based (pool, islands, buffers, managed heap).
+- Requires debug companion linked.
+- Weak stub in base library (no-op without debug companion).
 
 ### Debug Features Table
 

@@ -14,6 +14,10 @@ struct ramcast_island_s *ramcast_island_tail = NULL;
 ramcast_block_t *ramcast_fast_head = NULL;
 uint8_t *ramcast_managed_heap_end = NULL;
 
+/* Internal Island - separate debug universe */
+uint8_t *ramcast_internal_base = NULL;
+size_t   ramcast_internal_used = 0;
+
 #ifdef PLATFORM_LINUX
 pthread_mutex_t managed_mutex;
 #else
@@ -25,6 +29,23 @@ int ramcast_dbg_flags = 0;
 
 /* Configuration Globals */
 size_t ramcast_stack_margin = RAMCAST_DEFAULT_STACK_MARGIN;
+
+#define RAMCAST_INTERNAL_SIZE RAMCAST_MB(1)
+
+void *ramcast_internal_alloc(size_t size, size_t align) {
+	if (RAMCAST_UNLIKELY(!ramcast_internal_base)) return NULL;
+
+	uintptr_t ptr = (uintptr_t)ramcast_internal_base + ramcast_internal_used;
+	uintptr_t aligned = (ptr + align - 1) & ~(align - 1);
+	size_t padding = aligned - ptr;
+	size_t total = padding + size;
+
+	if (RAMCAST_UNLIKELY(ramcast_internal_used + total > RAMCAST_INTERNAL_SIZE))
+		return NULL;
+
+	ramcast_internal_used += total;
+	return (void *)aligned;
+}
 
 void Mem_SetStackSafetyMargin(size_t size) {
 	if (ramcast_pool) {
@@ -87,6 +108,15 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 	ramcast_current_floor = ramcast_pool;
 	ramcast_island_head = NULL;
 	ramcast_island_tail = NULL;
+
+	/* Internal Island: separate debug universe, 1MB */
+	if (!ramcast_internal_base) {
+		uintptr_t internal_start = 0;
+		size_t internal_size = RAMCAST_INTERNAL_SIZE;
+		platform_mem_reserve(&internal_start, &internal_size, RAMCAST_INTERNAL_SIZE);
+		ramcast_internal_base = (uint8_t *)internal_start;
+		ramcast_internal_used = 0;
+	}
 
 	RAMCAST_LOG("[RAMCAST] Initializing heap (%u MB)...\n",
 		(unsigned int)(ramcast_pool_total / RAMCAST_MB(1)));

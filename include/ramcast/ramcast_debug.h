@@ -29,6 +29,7 @@ void Mem_DebugCheck(void);
 void Mem_DebugLeakReport(void);
 void Mem_DebugCanaryReport(void);
 void Mem_DebugCrashDump(void);
+void Mem_DebugSnapshot(const char *path);
 
 /* --- Internal hooks (weak overridden by libramcast_debug) --- */
 

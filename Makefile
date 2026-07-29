@@ -37,6 +37,7 @@ ifdef KOS_BASE
 else
   ifneq ($(MAKECMDGOALS),)
     NON_KOS_GOALS := pc pc32 test test_pc test_pc32 demo_pc demo_pc32 \
+                     debug_pc debug_pc32 test_debug_pc test_debug_pc32 demo_debug_pc \
                      install_dreamcast install_linux install_linux32 \
                      uninstall_dreamcast uninstall_linux uninstall_linux32 \
                      install_all uninstall_all install uninstall \
@@ -61,7 +62,8 @@ TEST_SRCS := tests/test_ramcast.c \
              tests/test_erase.c \
              tests/test_external_pressure.c \
              tests/test_stack_config.c \
-             tests/test_sq_unaligned.c
+             tests/test_sq_unaligned.c \
+             tests/test_buffers.c
 
 # Dreamcast-only test sources (SQ + KOS-specific, in tests/dreamcast/)
 DC_TEST_SRCS := tests/dreamcast/test_sq_bench.c \
@@ -77,6 +79,7 @@ LIB_C_OBJS_COMMON := src/core.o \
                      src/managed.o \
                      src/stats.o \
                      src/audit.o \
+                     src/buffer.o \
                      src/debug_stubs.o \
                      src/platform/dispatch.o
 
@@ -163,7 +166,8 @@ DEBUG_OBJS := src/debug/debug.o \
               src/debug/canary.o \
               src/debug/track.o \
               src/debug/crash.o \
-              src/debug/guard.o
+              src/debug/guard.o \
+              src/debug/snapshot.o
 
 DEBUG_OBJS_PC   := $(addprefix $(BUILD_PC)/,$(DEBUG_OBJS))
 DEBUG_OBJS_PC32 := $(addprefix $(BUILD_PC32)/,$(DEBUG_OBJS))

@@ -30,6 +30,9 @@ RAMCAST_ATTR_COLD ramcast_island_t Mem_CreateIsland(const char *name, size_t siz
 	island->strategy = MEM_STRATEGY_LINEAR;
 	island->type = type;
 	island->magic = RAMCAST_ISLAND_MAGIC;
+	island->epoch = 1;
+	island->buffer_mode = 0;
+	island->locked = 0;
 	
 	if (name) {
 		snprintf(island->name, sizeof(island->name), "%s", name);
@@ -110,8 +113,8 @@ RAMCAST_ATTR_HOT void Mem_ClearIsland(ramcast_island_t island) {
 	ramcast_debug_guard_verify((uint32_t *)(island->base + island->size),
 	                           RAMCAST_ISLAND_GUARD_SIZE / 4, island->name, "END");
 
+	island->epoch++;
 	island->used = 0;
-	/* Also reset fallback? No, keep the link. */
 }
 
 
@@ -124,7 +127,7 @@ RAMCAST_ATTR_HOT void Mem_EraseIsland(ramcast_island_t island) {
 	/* Physically wipe memory using fast SQ */
 	Mem_ZeroSQ(island->base, island->size);
 
-	/* Reset pointer */
+	island->epoch++;
 	island->used = 0;
 }
 

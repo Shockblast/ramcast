@@ -69,4 +69,37 @@ void *Mem_AllocAdaptive(size_t size, int primary_tag, int fallback_tag);
 int Mem_CheckGuards(ramcast_island_t island);
 int Mem_CheckAllGuards(void);
 
+/* === Island Lock Control === */
+
+void Mem_IslandLock(ramcast_island_t island);
+void Mem_IslandUnlock(ramcast_island_t island);
+
+/* === Buffer API === */
+
+RAMCAST_ATTR_MALLOC ramcast_buffer_t Mem_BufferCreate(ramcast_island_t island,
+	const char *name, size_t size, int tag);
+RAMCAST_ATTR_MALLOC ramcast_buffer_t Mem_BufferCreateDynamic(const char *name,
+	size_t initial_size, size_t max_size, int tag);
+
+void          *Mem_BufferData(ramcast_buffer_t buf);
+const char    *Mem_BufferName(ramcast_buffer_t buf);
+size_t         Mem_BufferSize(ramcast_buffer_t buf);
+size_t         Mem_BufferCapacity(ramcast_buffer_t buf);
+int            Mem_BufferTag(ramcast_buffer_t buf);
+ramcast_buf_type_t Mem_BufferType(ramcast_buffer_t buf);
+ramcast_island_t   Mem_BufferIsland(ramcast_buffer_t buf);
+
+int  Mem_BufferResize(ramcast_buffer_t buf, size_t new_size);
+void Mem_BufferLoad(ramcast_buffer_t buf, const void *data, size_t size);
+void Mem_BufferZero(ramcast_buffer_t buf);
+void Mem_BufferFill(ramcast_buffer_t buf, uint8_t val);
+void Mem_BufferDestroy(ramcast_buffer_t buf);
+
+ramcast_buffer_t Mem_BufferFind(ramcast_island_t island, const char *name);
+ramcast_buffer_t Mem_BufferFirst(ramcast_island_t island);
+ramcast_buffer_t Mem_BufferNext(ramcast_buffer_t buf);
+int Mem_BufferCount(ramcast_island_t island);
+void Mem_DumpBuffers(ramcast_island_t island);
+void Mem_DumpAllBuffers(void);
+
 #endif /* RAMCAST_MEMORY_H */

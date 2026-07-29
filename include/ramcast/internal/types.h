@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "cache.h"
+#include "buffer.h"
+
 #define RAMCAST_KB(x) ((size_t)(x) * 1024)
 #define RAMCAST_MB(x) ((size_t)(x) * 1024 * 1024)
 
@@ -63,6 +66,9 @@ struct ramcast_island_s {
 	ramcast_strategy_t strategy;
 	ramcast_type_t type;
 	uint32_t magic;
+	uint32_t epoch;
+	int      buffer_mode;
+	int      locked;
 	struct ramcast_island_s *fallback;
 	struct ramcast_island_s *next;
 } RAMCAST_ALIGNAS_SIZE(32);
@@ -70,6 +76,8 @@ struct ramcast_island_s {
 extern uint8_t *ramcast_pool;
 extern size_t ramcast_pool_total;
 extern uint8_t *ramcast_current_floor;
+extern uint8_t *ramcast_internal_base;
+extern size_t ramcast_internal_used;
 extern struct ramcast_island_s *ramcast_island_head;
 extern struct ramcast_island_s *ramcast_island_tail;
 extern ramcast_block_t *ramcast_fast_head;
@@ -96,5 +104,6 @@ float mem_percentage(size_t part, size_t total);
 
 bool ramcast_free_locked(void *ptr);
 struct ramcast_island_s *ramcast_find_island_by_tag(int tag);
+void *ramcast_internal_alloc(size_t size, size_t align);
 
 #endif /* RAMCAST_INTERNAL_TYPES_H */

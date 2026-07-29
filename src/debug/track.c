@@ -1,5 +1,4 @@
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 #include <ramcast/ramcast.h>
 #include "debug_internal.h"
@@ -13,11 +12,14 @@ static RAMCAST_INLINE uint32_t ptr_hash(void *ptr) {
 
 void debug_tracker_init(void) {
 	if (debug_tracker) return;
-	debug_tracker = (debug_tracker_t *)calloc(1, sizeof(*debug_tracker));
+	debug_tracker = (debug_tracker_t *)ramcast_internal_alloc(
+		sizeof(*debug_tracker), 32);
 	if (!debug_tracker) {
-		debug_log_raw("[FATAL] debug_tracker_init: out of memory\n");
+		debug_log_raw("[FATAL] debug_tracker_init: out of internal memory\n");
 		return;
 	}
+
+	memset(debug_tracker, 0, sizeof(*debug_tracker));
 
 	for (int i = 0; i < DEBUG_TRACKER_BUCKETS; i++) {
 		debug_tracker->slots[i].alloc_id = DEBUG_TRACKER_INVALID;
@@ -26,7 +28,6 @@ void debug_tracker_init(void) {
 
 void debug_tracker_destroy(void) {
 	if (!debug_tracker) return;
-	free(debug_tracker);
 	debug_tracker = NULL;
 }
 

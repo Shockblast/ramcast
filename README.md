@@ -9,6 +9,7 @@
 
 - **Store Queue Power**: `Mem_ZeroSQ` and `Mem_CopySQ` utilize the SH-4's 32-byte Write Combine Buffer to maximize bus throughput (**~800 MB/s**).
 - **Island Architecture**: Carve out dedicated memory pools (Islands) for levels, renderers, or audio buffers. Resetting an island is O(1).
+- **Named Buffers (NEW)**: Create taggable, named buffers within islands (`Mem_BufferCreate`) or on the managed heap (`Mem_BufferCreateDynamic`). Walk, find, resize, and dump them. Island lock/unlock prevents accidental modification in runtime.
 - **Tag System**: Group allocations by `RC_TAG_LEVEL`, `RC_TAG_ENEMY`, etc., and free them all instantly with `Mem_FreeTag()`.
 - **Entity Container**: A high-performance, handle-based entity manager with O(1) removals (Swap-and-Pop) and automatic defragmentation.
 - **Multi-Target Support**:
@@ -94,6 +95,47 @@ int main() {
 }
 ```
 
+**Named Buffers:**
+
+```c
+#include <ramcast.h>
+
+int main() {
+    Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(4) });
+
+    ramcast_island_t assets = Mem_CreateIsland("Assets", RAMCAST_MB(2), 100, ISL_STATIC);
+
+    // Create named, taggable buffers in the island
+    ramcast_buffer_t tex = Mem_BufferCreate(assets, "wall_tex", RAMCAST_KB(512), 1001);
+    ramcast_buffer_t snd = Mem_BufferCreate(assets, "jump_sfx", RAMCAST_KB(64), 1003);
+
+    // Load data into a buffer
+    uint8_t pixel_data[1024];
+    Mem_BufferLoad(tex, pixel_data, sizeof(pixel_data));
+
+    // Walk all buffers
+    ramcast_buffer_t cur = Mem_BufferFirst(assets);
+    while (cur) {
+        printf("[%s] tag=%d size=%zu\n", Mem_BufferName(cur),
+               Mem_BufferTag(cur), Mem_BufferSize(cur));
+        cur = Mem_BufferNext(cur);
+    }
+
+    // Find a specific buffer
+    ramcast_buffer_t found = Mem_BufferFind(assets, "jump_sfx");
+    if (found) Mem_BufferZero(found);
+
+    // Lock island to prevent accidental creation/destruction at runtime
+    Mem_IslandLock(assets);
+
+    // DYNAMIC buffer on managed heap (resizable)
+    ramcast_buffer_t dyn = Mem_BufferCreateDynamic("stream", RAMCAST_KB(32), RAMCAST_MB(2), 900);
+    Mem_BufferResize(dyn, RAMCAST_KB(128));
+
+    return 0;
+}
+```
+
 ### 4. Debug Companion
 
 When linked with `libramcast_debug`, you get runtime-configurable debugging:
@@ -111,6 +153,7 @@ Mem_SetDebugLevel(RC_DBG_WARN);    // only warnings and errors
 Mem_DebugCheck();      // full heap integrity scan + canaries
 Mem_DebugLeakReport(); // list unfreed allocations with caller info
 Mem_DebugCrashDump();  // snapshot of all islands and heap state
+Mem_DebugSnapshot("/tmp/ramcast_crash.rcdump"); // binary core dump for offline inspection
 
 // Redirect output
 Mem_SetDebugOutput(RC_DBG_OUT_BOTH);       // serial + file

@@ -40,6 +40,62 @@ int main(void) {
 	/* Guard check */
 	Mem_CheckAllGuards();
 
+	/* --- Buffer API --- */
+	ramcast_island_t assets = Mem_CreateIsland("Assets", RAMCAST_MB(2), 100, ISL_STATIC);
+
+	/* STATIC buffers: island-backed, fijo */
+	ramcast_buffer_t tex = Mem_BufferCreate(assets, "wall_tex", RAMCAST_KB(512), 1001);
+	ramcast_buffer_t mdl = Mem_BufferCreate(assets, "player_mdl", RAMCAST_KB(256), 1002);
+	ramcast_buffer_t snd = Mem_BufferCreate(assets, "jump_sfx", RAMCAST_KB(64), 1003);
+	printf("Buffers created: %s (%zuB), %s (%zuB), %s (%zuB)\n",
+		Mem_BufferName(tex), Mem_BufferSize(tex),
+		Mem_BufferName(mdl), Mem_BufferSize(mdl),
+		Mem_BufferName(snd), Mem_BufferSize(snd));
+
+	/* Load data and zero */
+	uint8_t flat_tex[1024];
+	memset(flat_tex, 0x77, sizeof(flat_tex));
+	Mem_BufferLoad(tex, flat_tex, sizeof(flat_tex));
+	printf("Loaded %zu bytes into texture buffer.\n", sizeof(flat_tex));
+
+	/* Walk all buffers */
+	printf("Buffers in 'Assets' island (%d):\n", Mem_BufferCount(assets));
+	ramcast_buffer_t cur = Mem_BufferFirst(assets);
+	while (cur) {
+		printf("  [%s] tag=%d size=%s\n", Mem_BufferName(cur),
+			Mem_BufferTag(cur), mem_format_size(Mem_BufferSize(cur)));
+		cur = Mem_BufferNext(cur);
+	}
+
+	/* Find by name */
+	ramcast_buffer_t found = Mem_BufferFind(assets, "jump_sfx");
+	if (found)
+		printf("Found buffer '%s', size=%zu\n", Mem_BufferName(found),
+			Mem_BufferSize(found));
+
+	/* Resize last buffer (grows) */
+	Mem_BufferResize(snd, RAMCAST_KB(128));
+	printf("Resized last buffer to %zu bytes.\n", Mem_BufferSize(snd));
+
+	/* Lock island to prevent accidental creation */
+	Mem_IslandLock(assets);
+	printf("Assets island locked.\n");
+
+	/* DYNAMIC buffer on managed heap */
+	ramcast_buffer_t dyn = Mem_BufferCreateDynamic("stream_data",
+		RAMCAST_KB(32), RAMCAST_MB(1), 900);
+	printf("DYNAMIC buffer: %s, size=%zu, max=%s\n",
+		Mem_BufferName(dyn), Mem_BufferSize(dyn),
+		dyn->max_size ? mem_format_size(dyn->max_size) : "none");
+
+	Mem_BufferResize(dyn, RAMCAST_KB(64));
+	printf("DYNAMIC buffer resized to %zu.\n", Mem_BufferSize(dyn));
+
+	Mem_DumpAllBuffers();
+
+	/* Dump snapshot (debug companion only) */
+	Mem_DebugSnapshot("/tmp/ramcast_demo_snapshot.rcdump");
+
 	/* Stats */
 	Mem_Stats(stdout, 0);
 
