@@ -142,14 +142,25 @@ RAMCAST_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size) {
 		return NULL;
 	}
 
-	if (block->size >= size) return ptr;
+	/* block->size includes the trailing debug canary (when
+	 * RAMCAST_DBG_CANARY is enabled), so the usable data space is
+	 * block->size - canary. Only reuse the block if it can actually
+	 * hold `size` usable bytes; otherwise callers that write up to
+	 * `size` bytes would clobber the canary. */
+	size_t canary = (ramcast_dbg_flags & RAMCAST_DBG_CANARY) ?
+	                RAMCAST_CANARY_SIZE : 0;
+
+	if (block->size >= size + canary) return ptr;
 
 	void *new_ptr = Mem_AllocTagged(size, block->tag);
 	if (!new_ptr) return NULL;
 
-	Mem_Copy(new_ptr, ptr, block->size);
-	if (size > block->size) {
-		Mem_Zero((uint8_t *)new_ptr + block->size, size - block->size);
+	/* Copy only the usable bytes of the old block (skip the trailing
+	 * canary) and zero the remainder of the new block. */
+	size_t usable = block->size - canary;
+	Mem_Copy(new_ptr, ptr, usable);
+	if (size > usable) {
+		Mem_Zero((uint8_t *)new_ptr + usable, size - usable);
 	}
 	Mem_Free(ptr);
 	return new_ptr;
@@ -233,7 +244,12 @@ size_t Mem_BlockSize(void *ptr) {
 	/* Managed heap blocks have size in the header */
 	ramcast_block_t *block = (ramcast_block_t *)((uint8_t *)ptr - sizeof(ramcast_block_t));
 	if (block->magic == RAMCAST_BLOCK_MAGIC && !block->free) {
-		return block->size;
+		/* block->size includes the trailing debug canary; return the
+		 * usable size, matching the documented contract
+		 * ("Returns usable size of a managed heap block"). */
+		size_t canary = (ramcast_dbg_flags & RAMCAST_DBG_CANARY) ?
+		                RAMCAST_CANARY_SIZE : 0;
+		return block->size - canary;
 	}
 
 	/* Island pointers: unknown size (bump allocator stores no per-block metadata) */
