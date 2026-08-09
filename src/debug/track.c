@@ -1,6 +1,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <ramcast/ramcast.h>
+#include <ramcast/internal/ipc_proto.h>
 #include "debug_internal.h"
 
 static RAMCAST_INLINE uint32_t ptr_hash(void *ptr) {
@@ -116,11 +117,15 @@ void ramcast_debug_track_alloc(void *ptr, size_t size, int tag,
 {
 	if (!(ramcast_dbg_flags & RAMCAST_DBG_TRACK)) return;
 	debug_tracker_add(ptr, size, tag, file, line);
+	ramcast_debug_ipc_event(RC_IPC_EV_ALLOC, (uint64_t)(uintptr_t)ptr,
+	                        size, tag, file, line);
 }
 
 void ramcast_debug_track_free(void *ptr) {
 	if (!(ramcast_dbg_flags & RAMCAST_DBG_TRACK)) return;
 	debug_tracker_remove(ptr);
+	ramcast_debug_ipc_event(RC_IPC_EV_FREE, (uint64_t)(uintptr_t)ptr,
+	                        0, 0, NULL, 0);
 }
 
 void ramcast_debug_leak_dump(void) {

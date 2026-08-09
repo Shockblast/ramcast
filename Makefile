@@ -167,7 +167,11 @@ DEBUG_OBJS := src/debug/debug.o \
               src/debug/track.o \
               src/debug/crash.o \
               src/debug/guard.o \
-              src/debug/snapshot.o
+              src/debug/snapshot.o \
+              src/debug/ipc.o
+ifeq ($(DEBUG_IPC),no)
+  DEBUG_OBJS := $(filter-out src/debug/ipc.o,$(DEBUG_OBJS))
+endif
 
 DEBUG_OBJS_PC   := $(addprefix $(BUILD_PC)/,$(DEBUG_OBJS))
 DEBUG_OBJS_PC32 := $(addprefix $(BUILD_PC32)/,$(DEBUG_OBJS))
@@ -398,6 +402,68 @@ $(BIN_DIR)/linux32/%_pc32: tests/%.c $(TARGET_PC32)
 # PC Debug Tests                                           #
 # ------------------------------------------------------ #
 DEBUG_PC_LDFLAGS := -Wl,--whole-archive -L$(LIB_DIR) -lramcast_debug_pc -Wl,--no-whole-archive -L$(LIB_DIR) -lramcast_pc -pthread
+
+RAMCAST_CLIENT_BIN := $(BIN_DIR)/linux/test_ramcast_client
+
+test_client: $(TARGET_DEBUG_PC) $(RAMCAST_CLIENT_BIN)
+	@echo "====> RAMView test client built: $(RAMCAST_CLIENT_BIN)"
+
+$(RAMCAST_CLIENT_BIN): tests/test_ramcast_client.c $(TARGET_PC) $(TARGET_DEBUG_PC)
+	$(call print_cmd,CC[IPC_CLIENT],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)gcc $(PC_CFLAGS) -o $@ $< $(DEBUG_PC_LDFLAGS)
+
+IPC_TEST_BIN := $(BIN_DIR)/linux/test_ipc_pc
+
+test_ipc_pc: $(TARGET_DEBUG_PC) $(IPC_TEST_BIN)
+	@echo "====> Running IPC integration test..."
+	$(Q)$(IPC_TEST_BIN); \
+		rc=$$?; \
+		if [ $$rc -eq 0 ]; then echo "  [PASS] test_ipc_pc"; \
+		else echo "  [FAIL] test_ipc_pc (exit $$rc)"; fi
+
+$(IPC_TEST_BIN): tests/test_ipc.c $(TARGET_PC) $(TARGET_DEBUG_PC)
+	$(call print_cmd,CC[IPC_TEST],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)gcc $(PC_CFLAGS) -o $@ $< $(DEBUG_PC_LDFLAGS)
+
+# ------------------------------------------------------ #
+# RAMView host tools                                       #
+# ------------------------------------------------------ #
+RAMVIEW_CLI := $(BIN_DIR)/linux/ramview_cli
+
+ramview_cli: $(RAMVIEW_CLI)
+	@echo "====> RAMView CLI: $(RAMVIEW_CLI)"
+
+$(RAMVIEW_CLI): tools/ramview/ramview_cli.c
+	$(call print_cmd,CC[RAMVIEW],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)gcc $(PC_CFLAGS) -o $@ $< -lrt
+
+# RAMView GUI (Dear ImGui + SDL2). Host-only; requiere libsdl2-dev.
+RAMVIEW_GUI := $(BIN_DIR)/linux/ramview_gui
+IMGUI_DIR   := external/imgui
+
+ramview_gui: $(RAMVIEW_GUI)
+	@echo "====> RAMView GUI: $(RAMVIEW_GUI)"
+
+$(RAMVIEW_GUI): tools/ramview/ramview_gui.cpp \
+                tools/ramview/ramview_client.h
+	@command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl2 || \
+		{ echo "ERROR: SDL2 dev no encontrado. Instala: sudo apt install libsdl2-dev"; exit 1; }
+	$(call print_cmd,CXX[RAMVIEW],$<)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)g++ $(PC_CFLAGS) -O2 -std=c++17 \
+		-I$(IMGUI_DIR) -I$(IMGUI_DIR)/backends \
+		$(shell pkg-config --cflags sdl2) \
+		-o $@ $< \
+		$(IMGUI_DIR)/imgui.cpp \
+		$(IMGUI_DIR)/imgui_draw.cpp \
+		$(IMGUI_DIR)/imgui_tables.cpp \
+		$(IMGUI_DIR)/imgui_widgets.cpp \
+		$(IMGUI_DIR)/backends/imgui_impl_sdl2.cpp \
+		$(IMGUI_DIR)/backends/imgui_impl_opengl3.cpp \
+		$(shell pkg-config --libs sdl2) -lGL
 
 test_debug_pc: $(TARGET_DEBUG_PC) $(TARGET_PC)
 	@echo "====> Running PC debug tests..."

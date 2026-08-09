@@ -271,6 +271,35 @@ Writes complete ramcast state to a binary file for offline inspection.
 - Requires debug companion linked.
 - Weak stub in base library (no-op without debug companion).
 
+### IPC Monitoring (`RAMView`)
+
+El debug companion puede servir métricas/eventos y aceptar comandos de control
+a una herramienta externa (RAMView) a través de un socket Unix/TCP. **v0: Linux
+host-only.** Todas estas funciones son stubs (no-op) sin el debug companion.
+
+```c
+int  Mem_DebugServerStartUnix(const char *socket_path);  /* af_unix, 0=OK */
+int  Mem_DebugServerStartTcp(uint16_t port);             /* TCP loopback  */
+void Mem_DebugServerStop(void);
+void Mem_DebugServerPoll(void);   /* alt. sin-hilo: llamar en el main loop */
+```
+
+- `Mem_DebugServerStart*` lanza un hilo dedicado que acepta un cliente y
+  atiende sus comandos. Para evitar hilos, llama `Mem_DebugServerPoll()`
+  desde el main loop de la app.
+- El protocolo se define en `include/ramcast/internal/ipc_proto.h` (binario,
+  versionado, agnóstico de plataforma). El host comparte este header a través
+  de `tools/ramview/ramview_client.h`.
+- Comandos del host: `PING`, `SUBSCRIBE`, `GET_METRICS`, `SNAPSHOT`, `CHECK`,
+  `LEAK_REPORT`, `SET_DBG_LEVEL`.
+- Eventos de la app: `alloc`, `free`, `leak`, `canary_corrupt`, `guard_corrupt`,
+  `panic`, `info`.
+
+Herramientas host (`make ramview_cli`, `make ramview_gui`):
+- `ramview_cli [path] [--check] [--leak]` — cliente de consola.
+- `ramview_gui` — GUI de escritorio (Dear ImGui + SDL2 + OpenGL3). Requiere el
+  backend SDL2 en el host (`sudo apt install libsdl2-dev`); GLFW no es necesario.
+
 ### Debug Features Table
 
 | Feature | Flag (in `ramcast_dbg_flags`) | Description |

@@ -160,6 +160,43 @@ Mem_SetDebugOutput(RC_DBG_OUT_BOTH);       // serial + file
 Mem_SetDebugFile("/pc/logs/ramcast.log");
 ```
 
+### 5. Remote Monitoring (RAMView) — *NEW*
+
+The debug companion can serve **live memory metrics, events and control** to an
+external tool over a Unix/TCP socket (PC/Linux host), without touching the
+instrumented application's code — it only needs to link `libramcast_debug`.
+
+Instrument the app:
+
+```c
+#include <ramcast.h>
+
+Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(4) });
+Mem_DebugServerStartUnix("/tmp/ramcast_test.sock");   // or ...StartTcp(port)
+```
+
+Then observe it from the host (build with `make ramview_cli` / `ramview_gui`):
+
+```bash
+# Console view + integrity check
+scripts/run_ramview_demo.sh cli --check
+
+# Desktop GUI (Dear ImGui + SDL2, requires libsdl2-dev)
+scripts/run_ramview_demo.sh gui
+```
+
+The protocol (versioned, platform-agnostic) lives in
+`include/ramcast/internal/ipc_proto.h`; the host client is
+`tools/ramview/ramview_client.h`. See `PLAN_RAMVIEW.md` for design and known
+limitations.
+
+| Command | Description |
+|---|---|
+| `make test_client` | Builds the instrumented sample app `test_ramcast_client` |
+| `make test_ipc_pc` | Runs the automated IPC integration test |
+| `make ramview_cli` | Console client of RAMView (host) |
+| `make ramview_gui` | Desktop GUI of RAMView (ImGui+SDL2, host) |
+
 ---
 
 ## ⚙️ Configuration

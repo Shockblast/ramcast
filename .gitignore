@@ -24,6 +24,8 @@
 !README.md
 !AGENTS.md
 !LICENSE
+!PLAN_BUFFERS.md
+!PLAN_RAMVIEW.md
 !docs/
 !docs/**
 
@@ -32,9 +34,22 @@
 !tests/*.c
 !examples/
 !examples/*.c
+!tools/
+!tools/ramview/
+!tools/ramview/*
 
 # 7. Allow TODO
 !TODO.md
+
+# 7.0 Allow scripts
+
+!scripts/
+!scripts/*.sh
+
+# 7.1 GLobal allow for nondeterministic paths, then re-block everything inside
+!external/
+external/*
+!external/imgui/
 
 # 8. Don't ignore this file itself
 !.gitignore
