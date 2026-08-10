@@ -97,9 +97,12 @@ static int ipc_send_msg(int fd, uint8_t type, uint16_t flags,
 	{ uint8_t  t   = type;                 memcpy(hdr + 12, &t, 1); }
 	{ uint32_t s   = g_srv.seq_msg++;      memcpy(hdr + 13, &s, 4); }
 
-	if (write(fd, hdr, RC_IPC_HEADER_SIZE) != RC_IPC_HEADER_SIZE)
+	/* MSG_NOSIGNAL: nunca acarrear SIGPIPE por escribir a un cliente muerto,
+	   sin importar la disposición de la señal del proceso. El write() falla
+	   (EPIPE) y el caller decide; no mata el juego. */
+	if (send(fd, hdr, RC_IPC_HEADER_SIZE, MSG_NOSIGNAL) != RC_IPC_HEADER_SIZE)
 		return -1;
-	if (plen && write(fd, payload, plen) != (ssize_t)plen)
+	if (plen && send(fd, payload, plen, MSG_NOSIGNAL) != (ssize_t)plen)
 		return -1;
 	return 0;
 }
