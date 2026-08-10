@@ -84,6 +84,25 @@ extern ramcast_block_t *ramcast_fast_head;
 extern uint8_t *ramcast_managed_heap_end;
 extern size_t ramcast_stack_margin;
 
+/* Regiones con nombre (Fase 2). Lista enlazada global; server las enumera
+ * junto a islands/buffers para componer el árbol. */
+#define RAMCAST_REGION_MAGIC   0x5245474E
+struct ramcast_region_s;
+struct ramcast_region_s {
+	char name[32];
+	uint8_t *base;
+	size_t size;
+	size_t used;
+	int tag;
+	struct ramcast_island_s *island;
+	struct ramcast_region_s *next;
+	uint32_t magic;
+	struct ramcast_region_s *prev;
+} RAMCAST_ALIGNAS_SIZE(32);
+extern struct ramcast_region_s *ramcast_region_head;
+
+void ramcast_region_init(void);
+
 #define RAMCAST_PREFETCH_ISLAND(uni) ram_pref(uni)
 #define RAMCAST_PREFETCH_ALLOC_TARGET(uni) \
 	ram_pref((char *)(uni)->base + (uni)->used)

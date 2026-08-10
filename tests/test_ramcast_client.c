@@ -45,9 +45,22 @@ int main(int argc, char **argv)
 		if (isl) {
 			void *a = Mem_AllocTagged(64, RC_TAG_ENTITIES);
 			void *b = Mem_AllocTagged(256, RC_TAG_ENTITIES);
-			void *c = Mem_BufferCreate(isl, "frame_buf", 4096, RC_TAG_SYSTEM);
-			(void)a; (void)b; (void)c;
+			ramcast_buffer_t fr = Mem_BufferCreate(isl, "frame_buf", 4096, RC_TAG_SYSTEM);
+			(void)a; (void)b; (void)fr;
 			Mem_Free(a);
+			if (fr) {
+				/* Regiones con nombre (y una anidada) en el buffer. */
+				ramcast_region_t sub = Mem_RegionCreate(isl, "subpart",
+					Mem_BufferData(fr), 2048, RC_TAG_SYSTEM);
+				if (sub) {
+					Mem_RegionCommit(Mem_BufferData(fr), 1400);
+					ramcast_region_t leaf = Mem_RegionCreate(isl,
+						"leafpart", (uint8_t *)Mem_BufferData(fr) + 256,
+						1024, RC_TAG_SYSTEM);
+					if (leaf)
+						Mem_RegionCommit((uint8_t *)Mem_BufferData(fr) + 256, 900);
+				}
+			}
 		}
 		/* Fuga no liberada a propósito (para el leak report). */
 		leaked_ptr = Mem_AllocTagged(128, RC_TAG_ENTITIES);

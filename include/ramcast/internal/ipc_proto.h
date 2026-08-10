@@ -53,6 +53,7 @@ typedef enum {
 	RC_IPC_REQ_LEAK_REPORT= 5,
 	RC_IPC_REQ_SET_DBG_LEVEL = 6,
 	RC_IPC_REQ_QUIT       = 7,
+	RC_IPC_REQ_GET_TREE   = 8,   /* Fase 2: árbol jerárquico de memoria */
 
 	RC_IPC_RESP_PONG      = 128,
 	RC_IPC_RESP_METRICS   = 129,
@@ -61,7 +62,9 @@ typedef enum {
 	RC_IPC_RESP_LEAK      = 132,
 	RC_IPC_RESP_EVENT     = 133,
 	RC_IPC_RESP_ERROR     = 134,
-	RC_IPC_RESP_ACK       = 135
+	RC_IPC_RESP_ACK       = 135,
+	RC_IPC_RESP_TREE      = 136,  /* Fase 2: payload GET_TREE */
+	RC_IPC_RESP_NODE_DIRTY= 137,  /* Fase 2: stream de ids de nodos sucios */
 } ramcast_ipc_type_t;
 
 /* Flags de mensaje (campo u16). */
@@ -204,6 +207,35 @@ typedef struct ramcast_ipc_error_s {
 /* Límites del RESP_LEAK (acordados protocolo; ver ipc_send_leak_report). */
 #define RC_IPC_LEAK_MAX      192u
 #define RC_IPC_LEAK_STRPOOL  4096u
+
+/* ------------------------------------------------------------------ */
+/* Fase 2 — Árbol de memoria (GET_TREE / RESP_TREE)                    */
+/* ------------------------------------------------------------------ */
+/* Tipos de nodo del árbol jerárquico. */
+enum {
+	RC_IPC_NODE_ISLAND   = 0,
+	RC_IPC_NODE_BUFFER   = 1,
+	RC_IPC_NODE_REGION   = 2,
+	RC_IPC_NODE_UNNAMED  = 3   /* (resto sin nombre) de un padre, por contención */
+};
+
+/* Límites para serializar el árbol (acordados protocolo). */
+#define RC_IPC_TREE_MAXNODES  512u
+#define RC_IPC_TREE_STRPOOL  16384u
+
+/* Un nodo del árbol. String `name` en blob tail apuntado por name_off (0=sín). */
+typedef struct RC_IPC_PACKED ramcast_ipc_node_s {
+	uint32_t id;          /* id asignado en este muestreo (0..n) */
+	uint32_t parent_id;   /* 0xFFFFFFFF = raíz */
+	uint32_t kind;        /* RC_IPC_NODE_* */
+	uint64_t used, cap, free;   /* bytes por nodo */
+	uint64_t addr_lo, addr_hi;  /* rango de memoria (contención) */
+	uint32_t tag;
+	uint32_t name_off;    /* offset del string name en el blob tail */
+	uint32_t reserved[4];
+} ramcast_ipc_node_t;
+
+/* Payload de RESP_NODE_DIRTY: [count u32][id x count ...] ids cambiados. */
 
 #ifdef __cplusplus
 }

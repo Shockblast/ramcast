@@ -18,6 +18,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
@@ -37,12 +38,19 @@
 
 /* Máxima frecuencia de envío de métricas (ms) = 20 Hz. */
 #define IPC_METRICS_MIN_INTERVAL_MS 50u
+/* Máxima frecuencia de envío del árbol (ms) = 2 Hz (más grande que métricas). */
+#define IPC_TREE_MIN_INTERVAL_MS 500u
 /* Tamaño de buffer de lectura/write de mensajes. */
 #define IPC_IO_BUFSZ 4096u
 /* Máximo de entradas de pery struct en una respuesta de leaks. */
 #define IPC_LEAK_MAX      RC_IPC_LEAK_MAX
 /* Máximo acumulado de strings de archivo en la respuesta de leaks. */
 #define IPC_LEAK_STRPOOL  RC_IPC_LEAK_STRPOOL
+
+/* Mutex global recursiva que protege el alloc/free (platform/linux/lock.h).
+ * Se toma para construir el árbol con una instantánea consistente de las
+ * listas de islands/buffers/regiones mientras la app aloja en otro hilo. */
+extern pthread_mutex_t managed_mutex;
 
 typedef struct {
 	int         listener;       /* fd del listener (af_unix o TCP) */
@@ -56,7 +64,9 @@ int        poll_mode;      /* 1 = el usuario llama Mem_DebugServerPoll */
 
 	/* Throttle */
 	uint32_t    dirty;          /* contador de "hay cambios que reportar" */
+	uint32_t    tree_dirty;     /* el árbol cambió (stream NODE_DIRTY/tree) */
 	uint64_t    last_metrics_ms;
+	uint64_t    last_tree_ms;
 	uint32_t    seq_msg;        /* seq de mensajes salientes */
 	uint32_t    seq_event;      /* seq de eventos */
 } ramcast_ipc_srv_t;
@@ -240,6 +250,286 @@ static int ipc_send_leak_report(int fd)
 }
 
 /* ------------------------------------------------------------------ */
+/* Fase 2 — Árbol jerárquico (GET_TREE).                               */
+/* ------------------------------------------------------------------ */
+/* Contención de rango: una región pertenece al contenedor más pequeño
+ * (buffer si cabe en su rango, si no el island). El resto sin nombrar
+ * (used del padre - suma de hijos nombrados) se reporta como UNNAMED.
+ * Conservación garantizada: used(island) = Σbuffer + Σregion + resto. */
+static size_t ipc_buffers_used(ramcast_island_t isl)
+{
+	size_t sum = 0;
+	ramcast_buffer_t b = Mem_BufferFirst(isl);
+	while (b) {
+		sum += Mem_BufferSize(b);
+		b = Mem_BufferNext(b);
+	}
+	return sum;
+}
+
+/* ----- Contención de rangos (Fase 2, con anidación región->región) ---- */
+typedef struct {
+	int kind;               /* ISLAND | BUFFER | REGION */
+	void *ptr;              /* island / ramcast_buffer_t / region */
+	uintptr_t lo, hi;       /* rango [lo, hi) del contenedor */
+} ipc_container_t;
+
+static int ipc_range_contains(uintptr_t clo, uintptr_t chi,
+			      const struct ramcast_region_s *r)
+{
+	uintptr_t rlo = (uintptr_t)r->base;
+	uintptr_t rhi = rlo + r->size;
+	return clo <= rlo && chi >= rhi;
+}
+
+/* Menor contenedor que contiene por completo la región `r` dentro de `isl`.
+ * Busca entre buffers y regiones (excluyendo r). Si no hay, ISLAND. */
+static ipc_container_t ipc_region_parent(ramcast_island_t isl,
+					const struct ramcast_region_s *r)
+{
+	ipc_container_t best = { RC_IPC_NODE_ISLAND, isl,
+		(uintptr_t)isl->base, (uintptr_t)isl->base + isl->size };
+
+	ramcast_buffer_t b = Mem_BufferFirst(isl);
+	while (b) {
+		uintptr_t lo = (uintptr_t)Mem_BufferData(b);
+		uintptr_t hi = lo + Mem_BufferSize(b);
+		if (ipc_range_contains(lo, hi, r) &&
+		    (best.kind != RC_IPC_NODE_BUFFER ||
+		     (hi - lo) < (best.hi - best.lo))) {
+			best.kind = RC_IPC_NODE_BUFFER; best.ptr = b;
+			best.lo = lo; best.hi = hi;
+		}
+		b = Mem_BufferNext(b);
+	}
+
+	struct ramcast_region_s *cur = ramcast_region_head;
+	while (cur) {
+		if (cur != (struct ramcast_region_s *)r && cur->island == isl) {
+			uintptr_t lo = (uintptr_t)cur->base;
+			uintptr_t hi = lo + cur->size;
+			if (ipc_range_contains(lo, hi, r) &&
+			    (best.kind == RC_IPC_NODE_ISLAND ||
+			     (hi - lo) < (best.hi - best.lo))) {
+				best.kind = RC_IPC_NODE_REGION; best.ptr = cur;
+				best.lo = lo; best.hi = hi;
+			}
+		}
+		cur = cur->next;
+	}
+	return best;
+}
+
+static int ipc_parent_is(const ipc_container_t *p, int kind, const void *ptr)
+{
+	return p->kind == kind && p->ptr == ptr;
+}
+
+/* Suma used de las regiones de `isl` cuyo contenedor directo es `par`. */
+static size_t ipc_region_direct_used(ramcast_island_t isl,
+				     const ipc_container_t *par)
+{
+	size_t sum = 0;
+	struct ramcast_region_s *r = ramcast_region_head;
+	while (r) {
+		if (r->island == isl) {
+			ipc_container_t p = ipc_region_parent(isl, r);
+			if (ipc_parent_is(&p, par->kind, par->ptr))
+				sum += r->used;
+		}
+		r = r->next;
+	}
+	return sum;
+}
+
+/* Nodo para declarar la región `r` como contenedor de sus hijos. */
+static ipc_container_t ipc_container_of_region(const struct ramcast_region_s *r)
+{
+	ipc_container_t c = { RC_IPC_NODE_REGION, (void *)r,
+		(uintptr_t)r->base, (uintptr_t)r->base + r->size };
+	return c;
+}
+
+/* Declaración previa (definida más abajo). */
+static int ipc_tree_add_node(ramcast_ipc_node_t *nodes, const char **names,
+			     size_t max, size_t *n, uint32_t id, uint32_t parent,
+			     uint32_t kind, uint64_t used, uint64_t cap,
+			     uint64_t free, uint64_t lo, uint64_t hi,
+			     uint32_t tag, const char *name);
+
+/* Emite recursivamente todas las regiones cuya contención directa es `par`. */
+static void ipc_tree_emit_regions(ramcast_island_t isl,
+				  const ipc_container_t *par, uint32_t par_id,
+				  ramcast_ipc_node_t *nodes,
+				  const char **names, size_t max, size_t *n,
+				  uint32_t *id)
+{
+	struct ramcast_region_s *r = ramcast_region_head;
+	for (r = ramcast_region_head; r && *n < max; r = r->next) {
+		if (r->island != isl) continue;
+		ipc_container_t p = ipc_region_parent(isl, r);
+		if (!ipc_parent_is(&p, par->kind, par->ptr))
+			continue;
+		size_t rsize = r->size, rused = r->used;
+		size_t rfree = (rsize >= rused) ? (rsize - rused) : 0;
+		uint32_t rid = *id;
+		ipc_tree_add_node(nodes, names, max, n, rid, par_id,
+				  RC_IPC_NODE_REGION, rused, rsize, rfree,
+				  (uint64_t)(uintptr_t)r->base,
+				  (uint64_t)(uintptr_t)(r->base + r->size),
+				  (uint32_t)r->tag, r->name);
+		(*id)++;
+		ipc_container_t sub = ipc_container_of_region(r);
+		ipc_tree_emit_regions(isl, &sub, rid, nodes, names, max, n, id);
+	}
+}
+
+/* Escribe un nodo; devuelve su id o -1 si no queda espacio. */
+static int ipc_tree_add_node(ramcast_ipc_node_t *nodes, const char *names[],
+			     size_t max, size_t *n, uint32_t id, uint32_t parent,
+			     uint32_t kind, uint64_t used, uint64_t cap,
+			     uint64_t free, uint64_t lo, uint64_t hi,
+			     uint32_t tag, const char *name)
+{
+	if (*n >= max)
+		return -1;
+	ramcast_ipc_node_t *nd = &nodes[*n];
+	memset(nd, 0, sizeof(*nd));
+	nd->id = id;
+	nd->parent_id = parent;
+	nd->kind = kind;
+	nd->used = used;
+	nd->cap = cap;
+	nd->free = free;
+	nd->addr_lo = lo;
+	nd->addr_hi = hi;
+	nd->tag = tag;
+	nd->name_off = 0;
+	names[*n] = name;
+	(*n)++;
+	return (int)*n;
+}
+
+static int ipc_send_tree(int fd)
+{
+	static ramcast_ipc_node_t nodes[RC_IPC_TREE_MAXNODES];
+	static const char *names[RC_IPC_TREE_MAXNODES];
+	uint8_t *buf = (uint8_t *)malloc(RC_IPC_TREE_MAXNODES
+		* sizeof(ramcast_ipc_node_t) + RC_IPC_TREE_STRPOOL);
+	if (!buf)
+		return -1;
+
+	pthread_mutex_lock(&managed_mutex);
+
+	size_t n = 0;
+	ramcast_island_t isl = ramcast_island_head;
+	uint32_t id = 0;
+
+	while (isl && n < RC_IPC_TREE_MAXNODES) {
+		uint32_t isl_id = id;
+		ipc_container_t isl_par = { RC_IPC_NODE_ISLAND, isl,
+			(uintptr_t)isl->base, (uintptr_t)isl->base + isl->size };
+		size_t bufs = ipc_buffers_used(isl);
+		size_t reg_direct = ipc_region_direct_used(isl, &isl_par);
+		size_t isl_free = (isl->size >= isl->used)
+				  ? (size_t)(isl->size - isl->used) : 0;
+		size_t isl_rem = (isl->used >= bufs + reg_direct)
+				 ? (size_t)(isl->used - bufs - reg_direct) : 0;
+
+		ipc_tree_add_node(nodes, names, RC_IPC_TREE_MAXNODES, &n,
+				  isl_id, 0xFFFFFFFFu, RC_IPC_NODE_ISLAND,
+				  isl->used, isl->size, isl_free,
+				  (uint64_t)(uintptr_t)isl->base,
+				  (uint64_t)(uintptr_t)(isl->base + isl->size),
+				  0, isl->name);
+		id++;
+
+		/* Buffers del island + sus regiones (y sub-regiones) + resto. */
+		ramcast_buffer_t b = Mem_BufferFirst(isl);
+		while (b && n < RC_IPC_TREE_MAXNODES) {
+			uint32_t bid = id;
+			size_t bsz = Mem_BufferSize(b);
+			size_t bcap = Mem_BufferCapacity(b);
+			size_t bfree = (bcap >= bsz) ? (bcap - bsz) : 0;
+			uint8_t *bdata = (uint8_t *)Mem_BufferData(b);
+			ipc_tree_add_node(nodes, names, RC_IPC_TREE_MAXNODES,
+					  &n, bid, isl_id, RC_IPC_NODE_BUFFER,
+					  bsz, bcap, bfree,
+					  (uint64_t)(uintptr_t)bdata,
+					  (uint64_t)(uintptr_t)(bdata + bsz),
+					  Mem_BufferTag(b), Mem_BufferName(b));
+			id++;
+
+			ipc_container_t buf_par = { RC_IPC_NODE_BUFFER, b,
+				(uintptr_t)bdata, (uintptr_t)(bdata + bsz) };
+			size_t breg = ipc_region_direct_used(isl, &buf_par);
+			/* Regiones directas del buffer + sub-regiones recursivas. */
+			ipc_tree_emit_regions(isl, &buf_par, bid, nodes, names,
+					      RC_IPC_TREE_MAXNODES, &n, &id);
+
+			size_t brem = (bsz >= breg) ? (bsz - breg) : 0;
+			if (brem > 0 && n < RC_IPC_TREE_MAXNODES) {
+				ipc_tree_add_node(nodes, names,
+					RC_IPC_TREE_MAXNODES, &n, id, bid,
+					RC_IPC_NODE_UNNAMED, brem, brem, 0,
+					(uint64_t)(uintptr_t)bdata,
+					(uint64_t)(uintptr_t)(bdata + bsz),
+					0, "(resto sin nombre)");
+				id++;
+			}
+			b = Mem_BufferNext(b);
+		}
+
+		/* Regiones directas del island (+ sub-regiones recursivas). */
+		ipc_tree_emit_regions(isl, &isl_par, isl_id, nodes, names,
+				      RC_IPC_TREE_MAXNODES, &n, &id);
+
+		/* Resto sin nombre del island. */
+		if (isl_rem > 0 && n < RC_IPC_TREE_MAXNODES) {
+			ipc_tree_add_node(nodes, names, RC_IPC_TREE_MAXNODES,
+					  &n, id, isl_id, RC_IPC_NODE_UNNAMED,
+					  isl_rem, isl_rem, 0,
+					  (uint64_t)(uintptr_t)isl->base,
+					  (uint64_t)(uintptr_t)(isl->base + isl->size),
+					  0, "(resto sin nombre)");
+			id++;
+		}
+
+		isl = isl->next;
+	}
+
+	if (n == 0) {
+		pthread_mutex_unlock(&managed_mutex);
+		free(buf);
+		ipc_send_msg(fd, RC_IPC_RESP_TREE, 0, NULL, 0);
+		return 0;
+	}
+
+	/* Serialización en dos fases: nodos y luego blob de strings. */
+	memcpy(buf, nodes, n * sizeof(ramcast_ipc_node_t));
+	size_t sptr = n * sizeof(ramcast_ipc_node_t);
+	for (size_t i = 0; i < n; i++) {
+		const char *nm = names[i];
+		if (!nm || !nm[0])
+			continue;
+		if (sptr + strlen(nm) + 1 >=
+		    RC_IPC_TREE_MAXNODES * sizeof(ramcast_ipc_node_t)
+		                                + RC_IPC_TREE_STRPOOL)
+			break;
+		nodes[i].name_off = (uint32_t)sptr;
+		memcpy(buf + sptr, nm, strlen(nm) + 1);
+		sptr += strlen(nm) + 1;
+	}
+	/* Re-copiar nodos (name_off acabados de rellenar). */
+	memcpy(buf, nodes, n * sizeof(ramcast_ipc_node_t));
+
+	int rv = ipc_send_msg(fd, RC_IPC_RESP_TREE, 0, buf, sptr);
+	pthread_mutex_unlock(&managed_mutex);
+	free(buf);
+	return rv;
+}
+
+/* ------------------------------------------------------------------ */
 /* Manejo de comandos del host.                                         */
 /* ------------------------------------------------------------------ */
 static void ipc_handle_command(int fd, const ramcast_ipc_header_t *h,
@@ -261,6 +551,9 @@ static void ipc_handle_command(int fd, const ramcast_ipc_header_t *h,
 	}
 	case RC_IPC_REQ_GET_METRICS:
 		ipc_send_metrics(fd);
+		break;
+	case RC_IPC_REQ_GET_TREE:
+		ipc_send_tree(fd);
 		break;
 	case RC_IPC_REQ_CHECK:
 		Mem_DebugCheck();
@@ -325,20 +618,32 @@ static int ipc_service_client(int fd)
 }
 
 /* ------------------------------------------------------------------ */
-/* Empuje de métricas (throttle 20 Hz). Emitidas cuando g_srv.dirty.    */
-/* ------------------------------------------------------------------ */
-static void ipc_push_metrics_if_dirty(int fd, int force)
+/* Empuje de métricas (throttle 20 Hz) y del árbol (throttle 2 Hz).
+ * Emitidos cuando están sucios. El stream del árbol envía primero un
+ * RESP_NODE_DIRTY (señal "cambió") y luego el RESP_TREE completo. */
+static void ipc_push_if_dirty(int fd, int force)
 {
 	if (fd < 0) return;
 	if (!g_srv.subscribed) return;
-	if (!force && !g_srv.dirty) return;
-
 	uint64_t now = ipc_now_ms();
-	if (!force && (now - g_srv.last_metrics_ms) < IPC_METRICS_MIN_INTERVAL_MS)
-		return;
-	g_srv.last_metrics_ms = now;
-	g_srv.dirty = 0;
-	ipc_send_metrics(fd);
+
+	if (g_srv.dirty || force) {
+		if ((now - g_srv.last_metrics_ms) >= IPC_METRICS_MIN_INTERVAL_MS) {
+			g_srv.last_metrics_ms = now;
+			g_srv.dirty = 0;
+			ipc_send_metrics(fd);
+		}
+	}
+	if (g_srv.tree_dirty || force) {
+		if ((now - g_srv.last_tree_ms) >= IPC_TREE_MIN_INTERVAL_MS) {
+			g_srv.last_tree_ms = now;
+			g_srv.tree_dirty = 0;
+			uint32_t changed = 1;   /* señal de cambio; ids son por-muestra */
+			ipc_send_msg(fd, RC_IPC_RESP_NODE_DIRTY, 0, &changed,
+			             sizeof(changed));
+			ipc_send_tree(fd);
+		}
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -357,7 +662,7 @@ static void *ipc_thread_main(void *arg)
 			}
 			continue;
 		}
-		ipc_push_metrics_if_dirty(g_srv.client, 0);
+		ipc_push_if_dirty(g_srv.client, 0);
 		if (ipc_service_client(g_srv.client) == 0) {
 			close(g_srv.client);
 			g_srv.client = -1;
@@ -456,7 +761,7 @@ void Mem_DebugServerPoll(void)
 		}
 	}
 	if (g_srv.client >= 0) {
-		ipc_push_metrics_if_dirty(g_srv.client, 1);
+		ipc_push_if_dirty(g_srv.client, 1);
 		if (ipc_service_client(g_srv.client) == 0) {
 			close(g_srv.client);
 			g_srv.client = -1;
@@ -464,11 +769,12 @@ void Mem_DebugServerPoll(void)
 	}
 }
 
-/* Notifica un cambio genérico (marcar métricas sucias). */
+/* Notifica un cambio genérico (marcar métricas y árbol sucios). */
 void ramcast_debug_ipc_notify(unsigned int category)
 {
 	(void)category;
 	g_srv.dirty = 1;
+	g_srv.tree_dirty = 1;
 }
 
 /* Empuja un evento tipado al stream (dedupe de eventos: no saturar). */

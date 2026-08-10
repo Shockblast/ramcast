@@ -181,6 +181,9 @@ Then observe it from the host (build with `make ramview_cli` / `ramview_gui`):
 # Console view + integrity check
 scripts/run_ramview_demo.sh cli --check
 
+# Hierarchical memory tree (islands -> buffers -> named regions -> unnamed rest)
+scripts/run_ramview_demo.sh cli --tree
+
 # Desktop GUI (Dear ImGui + SDL2, requires libsdl2-dev)
 scripts/run_ramview_demo.sh gui
 ```

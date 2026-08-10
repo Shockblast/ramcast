@@ -62,6 +62,7 @@ src/
   core.c                 → estado global + Mem_Init + Internal Island (1MB)
   island.c               → create/alloc/clear/erase/destroy de islas + lock/unlock
   buffer.c               → API de buffers con nombre (STATIC/DYNAMIC)
+  region.c               → API de regiones con nombre (desglose jerárquico, Fase 2)
   managed.c              → managed heap: alloc/free/realloc/tags (doubly-linked free-list, first-fit)
   stats.c                → Mem_Stats, Mem_DumpMap, Mem_Check (integridad completa)
   debug_stubs.c          → stubs débiles no-op para todos los hooks de debug
@@ -73,7 +74,7 @@ src/
     crash.c              → post-mortem crash dump
     guard.c              → verificación de guards en islas
     snapshot.c           → Mem_DebugSnapshot: core dump binario (PC)
-    ipc.c                → servidor IPC (RAMView): socket Unix/TCP, métricas/eventos, control
+    ipc.c                → servidor IPC (RAMView): socket Unix/TCP, métricas/eventos, control; handler GET_TREE (Fase 2: árbol jerárquico de regiones con nombre)
   platform/
     dispatch.c           → ruteo platform_mem_* → dc_* o linux_* (#ifdef PLATFORM_*)
     dreamcast/           → sbrk, IRQ lock, SQ hardware, SH-4 asm

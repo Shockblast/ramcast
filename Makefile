@@ -80,6 +80,7 @@ LIB_C_OBJS_COMMON := src/core.o \
                      src/stats.o \
                      src/audit.o \
                      src/buffer.o \
+                     src/region.o \
                      src/debug_stubs.o \
                      src/platform/dispatch.o
 

@@ -102,6 +102,20 @@ int main(void)
 	assert(isl != NULL);
 	ramcast_buffer_t leak = Mem_BufferCreate(isl, "leakbuf", 4096, RC_TAG_SYSTEM);
 	assert(leak != NULL);
+	/* Región con nombre dentro del buffer (sub-buffer, Fase 2). */
+	ramcast_region_t reg = Mem_RegionCreate(isl, "subpart",
+	                                        Mem_BufferData(leak), 2048,
+	                                        RC_TAG_SYSTEM);
+	assert(reg != NULL);
+	assert(Mem_RegionCommit(Mem_BufferData(leak), 2048) == reg);
+	assert(Mem_RegionUsed(reg) == 2048);
+	/* Región anidada dentro de "subpart" (contención región->región). */
+	ramcast_region_t leaf = Mem_RegionCreate(isl, "leafpart",
+	                       (uint8_t *)Mem_BufferData(leak) + 256, 512,
+	                       RC_TAG_SYSTEM);
+	assert(leaf != NULL);
+	assert(Mem_RegionCommit((uint8_t *)Mem_BufferData(leak) + 256, 512) == leaf);
+	assert(Mem_RegionUsed(leaf) == 512);
 
 	int fd = connect_client();
 
@@ -148,6 +162,68 @@ int main(void)
 		n = recv_message(fd, &type, lbr, sizeof(lbr));
 		assert(type == RC_IPC_RESP_LEAK);
 		assert(n >= (int)sizeof(ramcast_ipc_leak_t)); /* al menos 1 leak */
+	}
+
+	/* GET_TREE -> RESP_TREE: jerarquía + conservación + región. */
+	send_request(fd, RC_IPC_REQ_GET_TREE, NULL, 0);
+	{
+		uint8_t tbuf[RC_IPC_TREE_MAXNODES * sizeof(ramcast_ipc_node_t)
+		             + RC_IPC_TREE_STRPOOL];
+		n = recv_message(fd, &type, tbuf, sizeof(tbuf));
+		assert(type == RC_IPC_RESP_TREE);
+		assert(n >= (int)sizeof(ramcast_ipc_node_t)); /* al menos 1 nodo */
+
+		/* Determinar nº real de nodos (ids secuenciales 0..k-1). */
+		int nodes = 0;
+		while (nodes < RC_IPC_TREE_MAXNODES &&
+		       (nodes + 1) * (int)sizeof(ramcast_ipc_node_t) <= n) {
+			ramcast_ipc_node_t nd;
+			memcpy(&nd, tbuf + nodes * sizeof(nd), sizeof(nd));
+			if (nd.id != (uint32_t)nodes)
+				break;
+			nodes++;
+		}
+		assert(nodes >= 2);   /* island + buffer (+ región + resto) */
+
+		ramcast_ipc_node_t island, buffer, region;
+		int has_island = 0, has_buffer = 0, has_region = 0, has_nested = 0;
+		uint64_t island_used = 0;
+		uint32_t island_id = 0, region_id = 0;
+
+		for (int i = 0; i < nodes; i++) {
+			ramcast_ipc_node_t nd;
+			memcpy(&nd, tbuf + i * sizeof(nd), sizeof(nd));
+			if (nd.kind == RC_IPC_NODE_ISLAND) {
+				island = nd; has_island = 1;
+				island_used = nd.used; island_id = nd.id;
+				/* cap = size, free = cap - used */
+				assert(nd.cap != 0);
+				assert(nd.free == nd.cap - nd.used);
+			} else if (nd.parent_id == island_id &&
+				   nd.kind == RC_IPC_NODE_BUFFER) {
+				buffer = nd; has_buffer = 1;
+				assert(nd.used == 4096);
+			} else if (has_buffer && nd.parent_id == buffer.id &&
+				   nd.kind == RC_IPC_NODE_REGION) {
+				region = nd; has_region = 1; region_id = nd.id;
+				assert(nd.used == 2048);
+			} else if (has_region && nd.parent_id == region_id &&
+				   nd.kind == RC_IPC_NODE_REGION) {
+				assert(nd.used == 512);   /* región anidada */
+				has_nested = 1;
+			}
+		}
+		assert(has_island && has_buffer && has_region && has_nested);
+
+		/* Conservación: Σ(used de hijos directos del island) == island.used. */
+		uint64_t child_sum = 0;
+		for (int i = 0; i < nodes; i++) {
+			ramcast_ipc_node_t nd;
+			memcpy(&nd, tbuf + i * sizeof(nd), sizeof(nd));
+			if (nd.parent_id == island_id && nd.kind != RC_IPC_NODE_ISLAND)
+				child_sum += nd.used;
+		}
+		assert(child_sum == island_used);
 	}
 
 	Mem_DebugServerStop();

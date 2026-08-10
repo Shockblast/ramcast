@@ -108,6 +108,7 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 	ramcast_current_floor = ramcast_pool;
 	ramcast_island_head = NULL;
 	ramcast_island_tail = NULL;
+	ramcast_region_init();
 
 	/* Internal Island: separate debug universe, 1MB */
 	if (!ramcast_internal_base) {

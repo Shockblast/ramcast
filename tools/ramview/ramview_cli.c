@@ -4,7 +4,7 @@
  * Se conecta al servidor IPC de una app instrumentada con el debug companion
  * y muestra su estado: handshake, métricas e integridad.
  *
- * Uso: ramview_cli [socket_path] [--check] [--leak]
+ * Uso: ramview_cli [socket_path] [--check] [--leak] [--tree]
  */
 
 #include <stdio.h>
@@ -14,13 +14,43 @@
 
 #include "ramview_client.h"
 
+/* Imprime el árbol jerárquico de memoria (RESP_TREE). */
+static void cli_print_tree(const uint8_t *lbuf, long ln, int show_zero)
+{
+	size_t str_off = RC_IPC_TREE_MAXNODES * sizeof(ramcast_ipc_node_t);
+	if (ln <= 0)
+		return;
+	unsigned n = (unsigned)((long)str_off < ln
+		? RC_IPC_TREE_MAXNODES : ln / (long)sizeof(ramcast_ipc_node_t));
+	printf("\n== Memory tree ==\n");
+	for (unsigned i = 0; i < n; i++) {
+		ramcast_ipc_node_t *nd =
+			(ramcast_ipc_node_t *)(lbuf + i * sizeof(*nd));
+		if (nd->id >= RC_IPC_TREE_MAXNODES)
+			break;
+		const char *name = (nd->name_off && nd->name_off < (uint32_t)ln)
+				   ? (const char *)(lbuf + nd->name_off) : "(?)";
+		if (!show_zero && nd->used == 0 && nd->cap == 0)
+			continue;
+		const char *kind =
+			nd->kind == RC_IPC_NODE_ISLAND ? "isl" :
+			nd->kind == RC_IPC_NODE_BUFFER ? "buf" :
+			nd->kind == RC_IPC_NODE_REGION ? "reg" : "res";
+		printf("  %s %-28s used=%6llu cap=%6llu free=%6llu\n",
+		       kind, name, (unsigned long long)nd->used,
+		       (unsigned long long)nd->cap, (unsigned long long)nd->free);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *sock = "/tmp/ramcast_test.sock";
-	int do_check = 0, do_leak = 0;
+	int do_check = 0, do_leak = 0, do_tree = 0, show_zero = 0;
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--check")) do_check = 1;
 		else if (!strcmp(argv[i], "--leak")) do_leak = 1;
+		else if (!strcmp(argv[i], "--tree")) do_tree = 1;
+		else if (!strcmp(argv[i], "--show-zero")) show_zero = 1;
 		else sock = argv[i];
 	}
 
@@ -91,6 +121,18 @@ int main(int argc, char **argv)
 				printf("  (no leaks)\n");
 			}
 		}
+	}
+
+	if (do_tree) {
+		rv_send(fd, RC_IPC_REQ_GET_TREE, NULL, 0);
+		uint8_t tbuf[RC_IPC_TREE_MAXNODES * sizeof(ramcast_ipc_node_t)
+		             + RC_IPC_TREE_STRPOOL];
+		int tn = rv_recv_type(fd, RC_IPC_RESP_TREE, tbuf, sizeof(tbuf));
+		if (tn < 0) {
+			fprintf(stderr, "tree request failed\n");
+			return 1;
+		}
+		cli_print_tree(tbuf, tn, show_zero);
 	}
 
 	close(fd);

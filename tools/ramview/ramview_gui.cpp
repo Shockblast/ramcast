@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdint>
+#include <csignal>
 
 #include <SDL.h>
 #include <SDL_opengl.h>
@@ -165,6 +166,134 @@ static void draw_leaks(void)
 	ImGui::End();
 }
 
+/* --- Panel MemTree: árbol jerárquico de memoria (Fase 2) --- */
+#define RV_TREE_CAP 256
+struct TreeState {
+	ramcast_ipc_node_t nodes[RV_TREE_CAP];
+	char name[RV_TREE_CAP][40];
+	int  count;
+	bool fetched;
+	bool show_zero;
+	bool auto_refresh;
+	uint32_t last_ms;
+};
+static TreeState g_tree = { .auto_refresh = true };
+
+static void rv_fetch_tree(void)
+{
+	g_tree.count = 0;
+	g_tree.fetched = false;
+	if (g_fd < 0) return;
+
+	uint8_t buf[RC_IPC_TREE_MAXNODES * sizeof(ramcast_ipc_node_t)
+	            + RC_IPC_TREE_STRPOOL];
+	if (rv_send(g_fd, RC_IPC_REQ_GET_TREE, NULL, 0) != 0) return;
+	int ln = rv_recv_type(g_fd, RC_IPC_RESP_TREE, buf, sizeof(buf));
+	if (ln < 0) return;
+	g_tree.fetched = true;
+
+	int n = 0;
+	for (int i = 0; i < RV_TREE_CAP && i < (int)RC_IPC_TREE_MAXNODES; i++) {
+		if ((i + 1) * (int)sizeof(ramcast_ipc_node_t) > ln)
+			break;
+		ramcast_ipc_node_t nd;
+		memcpy(&nd, buf + i * sizeof(ramcast_ipc_node_t), sizeof(nd));
+		if (nd.id != (uint32_t)i)   /* ids secuenciales: fin de cabeceras */
+			break;
+		g_tree.nodes[i] = nd;
+		uint32_t off = nd.name_off;
+		if (off && off < (uint32_t)ln && off < sizeof(buf))
+			snprintf(g_tree.name[i], sizeof(g_tree.name[i]), "%s",
+			         (const char *)(buf + off));
+		else
+			g_tree.name[i][0] = '\0';
+		n++;
+	}
+	g_tree.count = n;
+}
+
+/* Render recursivo de un nodo y sus hijos. */
+static void tree_render_node(int id, bool show_zero)
+{
+	if (id >= g_tree.count)
+		return;
+	ramcast_ipc_node_t *nd = &g_tree.nodes[id];
+
+	/* Ocultar nodos vacíos salvo que show_zero esté activo (presentación). */
+	if (!show_zero && nd->used == 0 && nd->cap == 0 &&
+	    nd->kind != RC_IPC_NODE_ISLAND)
+		return;
+
+	bool has_kids = false;
+	for (int i = id + 1; i < g_tree.count; i++) {
+		if (g_tree.nodes[i].parent_id == (uint32_t)id) {
+			has_kids = true;
+			break;
+		}
+	}
+	char label[128];
+	const char *nm = g_tree.name[id][0] ? g_tree.name[id] : "(sin nombre)";
+	/* Color por kind: isl=verde, buf=cian, region=amarillo, resto=gris. */
+	ImVec4 col =
+		nd->kind == RC_IPC_NODE_ISLAND ? ImVec4(0.4f, 0.9f, 0.5f, 1) :
+		nd->kind == RC_IPC_NODE_BUFFER ? ImVec4(0.4f, 0.8f, 1.0f, 1) :
+		nd->kind == RC_IPC_NODE_REGION ? ImVec4(0.9f, 0.8f, 0.3f, 1)
+					       : ImVec4(0.6f, 0.6f, 0.6f, 1);
+	ImGui::PushStyleColor(ImGuiCol_Text, col);
+	switch (nd->kind) {
+	case RC_IPC_NODE_BUFFER: snprintf(label, sizeof(label), "[buf] %s##t%d", nm, id); break;
+	case RC_IPC_NODE_REGION: snprintf(label, sizeof(label), "[reg] %s##t%d", nm, id); break;
+	case RC_IPC_NODE_UNNAMED: snprintf(label, sizeof(label), "[res] %s##t%d", nm, id); break;
+	default: snprintf(label, sizeof(label), "[isl] %s##t%d", nm, id); break;
+	}
+	snprintf(label + strlen(label), sizeof(label) - strlen(label),
+	         "  (used=%llu cap=%llu free=%llu)",
+	         (unsigned long long)nd->used,
+	         (unsigned long long)nd->cap,
+	         (unsigned long long)nd->free);
+	if (has_kids) {
+		if (ImGui::TreeNode(label)) {
+			for (int i = id + 1; i < g_tree.count; i++) {
+				if (g_tree.nodes[i].parent_id == (uint32_t)id)
+					tree_render_node(i, show_zero);
+			}
+			ImGui::TreePop();
+		}
+	} else {
+		ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_Leaf
+		                  | ImGuiTreeNodeFlags_NoTreePushOnOpen);
+	}
+	ImGui::PopStyleColor(); /* PopStyleColor para el color por kind */
+}
+
+static void draw_tree(void)
+{
+	ImGui::Begin("MemTree");
+	ImGui::Checkbox("auto refresh", &g_tree.auto_refresh);
+	ImGui::SameLine();
+	if (ImGui::Button("Request memory tree"))
+		rv_fetch_tree();
+	ImGui::SameLine();
+	ImGui::Checkbox("show 0-size memory", &g_tree.show_zero);
+	ImGui::SameLine();
+	ImGui::TextUnformatted(g_tree.count ? "(fetched)" : "(empty)");
+	if (g_tree.auto_refresh) {
+		uint32_t t = SDL_GetTicks();
+		if (g_tree.last_ms == 0 || t - g_tree.last_ms >= 500) {
+			g_tree.last_ms = t;
+			rv_fetch_tree();
+		}
+	}
+	ImGui::Separator();
+	if (g_tree.count) {
+		for (int i = 0; i < g_tree.count; i++) {
+			if (g_tree.nodes[i].parent_id == 0xFFFFFFFFu)
+				tree_render_node(i, g_tree.show_zero);
+		}
+	}
+	ImGui::End();
+}
+
 static void draw_control(Stats &s)
 {
 	ImGui::Begin("Control");
@@ -205,6 +334,9 @@ static void draw_control(Stats &s)
 int main(int argc, char **argv)
 {
 	const char *sock = (argc > 1) ? argv[1] : "/tmp/ramcast_test.sock";
+
+	/* Si el server cierra el socket (app termina), no matar la GUI. */
+	signal(SIGPIPE, SIG_IGN);
 
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
 		fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -254,6 +386,7 @@ int main(int argc, char **argv)
 		draw_overview(s);
 		draw_control(s);
 		draw_leaks();
+		draw_tree();
 
 		ImGui::Begin("Connection");
 		ImGui::Text("socket: %s", sock);

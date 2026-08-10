@@ -159,6 +159,46 @@ Prints all buffers across all islands plus DYNAMIC buffers.
 
 ---
 
+## Named Regions (Region API)
+
+Desglose jerárquico opcional de un island en sub-rangos con nombre (p.ej. dentro
+de un buffer: "leafs", "faces", "lightmap"). Solo se registra memoria si la app
+lo usa; el resto se reporta como "(resto sin nombre)" del padre en el árbol IPC.
+
+#### `ramcast_region_t Mem_RegionCreate(ramcast_island_t island, const char *name, void *base, size_t size, int tag)`
+Crea una región nombrada en `[base, base+size)` dentro de `island`. No se valida
+la contención en runtime (es modelado para reporte). Devuelve NULL si los args
+son inválidos.
+
+#### `void Mem_RegionDestroy(ramcast_region_t region)`
+Elimina la región del registro.
+
+#### `void Mem_RegionClear(ramcast_island_t island)`
+Elimina todas las regiones de un island.
+
+#### `ramcast_region_t Mem_RegionCommit(void *ptr, size_t bytes)`
+Reporta que `bytes` dentro de la región que contiene `ptr` están en uso
+(incrementa `used` si queda por encima). Devuelve la región que contiene `ptr` o NULL.
+
+#### `void Mem_RegionReset(ramcast_region_t region)`
+Pone `used` a 0 sin destruir la región.
+
+#### `size_t Mem_RegionUsed(ramcast_region_t region)`
+Bytes marcados como usados de la región.
+
+#### `size_t Mem_RegionSize(ramcast_region_t region)`
+Tamaño del rango de la región.
+
+#### `const char *Mem_RegionName(ramcast_region_t region)`
+
+#### `ramcast_region_t Mem_RegionFirst(ramcast_island_t island)`
+#### `ramcast_region_t Mem_RegionNext(ramcast_region_t region)`
+Enumeración (patrón First/Next).
+
+Alias legacy: `mem_region_t`, `Mem_RegionCreateTagged`.
+
+---
+
 ## Optimized Memory Operations
 
 ### `void *Mem_Set(void *dest, int val, size_t size)`
@@ -291,7 +331,13 @@ void Mem_DebugServerPoll(void);   /* alt. sin-hilo: llamar en el main loop */
   versionado, agnóstico de plataforma). El host comparte este header a través
   de `tools/ramview/ramview_client.h`.
 - Comandos del host: `PING`, `SUBSCRIBE`, `GET_METRICS`, `SNAPSHOT`, `CHECK`,
-  `LEAK_REPORT`, `SET_DBG_LEVEL`.
+  `LEAK_REPORT`, `SET_DBG_LEVEL`, `GET_TREE`.
+- `GET_TREE` (Fase 2): devuelve el árbol jerárquico de memoria. Raíces = islands;
+  cada island contiene sus buffers y regiones con nombre (sub-buffers). La memoria
+  que no pertenece a ningún nodo nombrado se reporta como nodo `RC_IPC_NODE_UNNAMED`
+  "(resto sin nombre)". Conservación: `used(padre) = Σ used(hijos) + resto`.
+- El host (RAMView CLI/GUI) ofrece el panel `MemTree` con checkbox
+  `show 0-size memory` (por defecto se ocultan nodos de tamaño 0; solo presentación).
 - Eventos de la app: `alloc`, `free`, `leak`, `canary_corrupt`, `guard_corrupt`,
   `panic`, `info`.
 

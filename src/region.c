@@ -1,0 +1,143 @@
+/* region.c — Regiones de memoria con nombre (desglose jerárquico).
+ *
+ * Fase 2 del monitoreo RAMView. API opcional: la app etiqueta sub-rangos de
+ * un island (p.ej. dentro de un buffer: "leafs", "faces", "lightmap") para
+ * que el servidor IPC pueda mostrar un árbol conservativo
+ * (used = suma de hijos + resto sin nombre + free). Zero-cargo si no se usa.
+ *
+ * Los nodos se guardan en el Internal Island para no comer memoria de usuario.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <ramcast/ramcast.h>
+#include <ramcast/internal/types.h>
+
+struct ramcast_region_s *ramcast_region_head = NULL;
+
+void ramcast_region_init(void)
+{
+	ramcast_region_head = NULL;
+}
+
+ramcast_region_t Mem_RegionCreate(ramcast_island_t island, const char *name,
+				  void *base, size_t size, int tag)
+{
+	struct ramcast_region_s *r;
+
+	if (!island || !base || size == 0 || !name)
+		return NULL;
+	if (ramcast_region_head == NULL)
+		ramcast_region_init();
+
+	r = (struct ramcast_region_s *)ramcast_internal_alloc(
+		sizeof(struct ramcast_region_s), 32);
+	if (!r)
+		return NULL;
+
+	snprintf(r->name, sizeof(r->name), "%s", name);
+	r->base = (uint8_t *)base;
+	r->size = size;
+	r->used = 0;
+	r->tag = tag;
+	r->island = island;
+	r->magic = RAMCAST_REGION_MAGIC;
+
+	r->next = ramcast_region_head;
+	if (r->next)
+		r->next->prev = r;
+	r->prev = NULL;
+	ramcast_region_head = r;
+	return r;
+}
+
+void Mem_RegionDestroy(ramcast_region_t region)
+{
+	struct ramcast_region_s *r = (struct ramcast_region_s *)region;
+
+	if (!r || r->magic != RAMCAST_REGION_MAGIC)
+		return;
+	if (r->prev)
+		r->prev->next = r->next;
+	else
+		ramcast_region_head = r->next;
+	if (r->next)
+		r->next->prev = r->prev;
+	r->magic = 0;
+}
+
+void Mem_RegionClear(ramcast_island_t island)
+{
+	struct ramcast_region_s *r = ramcast_region_head;
+	while (r) {
+		struct ramcast_region_s *n = r->next;
+		if (r->island == island)
+			Mem_RegionDestroy(r);
+		r = n;
+	}
+}
+
+ramcast_region_t Mem_RegionCommit(void *ptr, size_t bytes)
+{
+	struct ramcast_region_s *r = ramcast_region_head;
+	uint8_t *p = (uint8_t *)ptr;
+	while (r) {
+		if (p >= r->base && p < r->base + r->size) {
+			size_t end = (p + bytes > r->base + r->size)
+				     ? (size_t)(r->base + r->size)
+				     : (size_t)(p + bytes);
+			if ((size_t)p < (size_t)end &&
+			    (size_t)(end) <= (size_t)(r->base + r->size)) {
+				size_t span = (size_t)(end - (size_t)p);
+				if (r->used < (size_t)end - (size_t)r->base)
+					r->used = (size_t)end - (size_t)r->base;
+				(void)span;
+			}
+			return r;
+		}
+		r = r->next;
+	}
+	return NULL;
+}
+
+size_t Mem_RegionUsed(ramcast_region_t region)
+{
+	return region ? ((struct ramcast_region_s *)region)->used : 0;
+}
+
+void Mem_RegionReset(ramcast_region_t region)
+{
+	struct ramcast_region_s *r = (struct ramcast_region_s *)region;
+	if (r && r->magic == RAMCAST_REGION_MAGIC)
+		r->used = 0;
+}
+
+size_t Mem_RegionSize(ramcast_region_t region)
+{
+	return region ? ((struct ramcast_region_s *)region)->size : 0;
+}
+
+const char *Mem_RegionName(ramcast_region_t region)
+{
+	return region ? ((struct ramcast_region_s *)region)->name : NULL;
+}
+
+ramcast_region_t Mem_RegionFirst(ramcast_island_t island)
+{
+	struct ramcast_region_s *r = ramcast_region_head;
+	if (!island)
+		return ramcast_region_head;
+	while (r && r->island != island)
+		r = r->next;
+	return r;
+}
+
+ramcast_region_t Mem_RegionNext(ramcast_region_t region)
+{
+	struct ramcast_region_s *r = (struct ramcast_region_s *)region;
+	if (!r)
+		return NULL;
+	r = r->next;
+	while (r && r->magic != RAMCAST_REGION_MAGIC)
+		r = r->next;
+	return r;
+}
