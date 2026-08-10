@@ -16,6 +16,7 @@
 #include <cstring>
 #include <cstdint>
 #include <csignal>
+#include <cfloat>
 
 #include <SDL.h>
 #include <SDL_opengl.h>
@@ -212,7 +213,60 @@ static void rv_fetch_tree(void)
 	g_tree.count = n;
 }
 
-/* Render recursivo de un nodo y sus hijos. */
+/* Tamaño legible (B/KB/MB). */
+static const char *fmt_size(uint64_t b)
+{
+	static char s[24];
+	if (b >= 1024ull * 1024)
+		snprintf(s, sizeof(s), "%.2f MB", (double)b / (1024.0 * 1024.0));
+	else if (b >= 1024)
+		snprintf(s, sizeof(s), "%.1f KB", (double)b / 1024.0);
+	else
+		snprintf(s, sizeof(s), "%llu B", (unsigned long long)b);
+	return s;
+}
+
+/* Color por kind: isl=verde, buf=cian, region=amarillo, resto=gris. */
+static ImVec4 tree_kind_color(int kind)
+{
+	if (kind == RC_IPC_NODE_ISLAND) return ImVec4(0.4f, 0.9f, 0.5f, 1);
+	if (kind == RC_IPC_NODE_BUFFER) return ImVec4(0.4f, 0.8f, 1.0f, 1);
+	if (kind == RC_IPC_NODE_REGION) return ImVec4(0.9f, 0.8f, 0.3f, 1);
+	return ImVec4(0.6f, 0.6f, 0.6f, 1);   /* resto */
+}
+
+/* Texto alineado a la derecha dentro de la celda de columna actual. */
+static void tree_right_text(const char *txt)
+{
+	float w = ImGui::CalcTextSize(txt).x;
+	float avail = ImGui::GetContentRegionAvail().x;
+	ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - w));
+	ImGui::TextUnformatted(txt);
+}
+
+/* Rellena las columnas used/cap/free/%/barra de la fila actual. */
+static void tree_row_metrics(const ramcast_ipc_node_t *nd, const ImVec4 &col)
+{
+	double cap = (double)nd->cap;
+	double frac = (cap > 0) ? (double)nd->used / cap : 0.0;
+	if (frac > 1.0) frac = 1.0;
+	char pct[16];
+	if (cap > 0)
+		snprintf(pct, sizeof(pct), "%.0f%%", 100.0 * (double)nd->used / cap);
+	else
+		snprintf(pct, sizeof(pct), "--");
+
+	ImGui::TableSetColumnIndex(1); tree_right_text(fmt_size(nd->used));
+	ImGui::TableSetColumnIndex(2); tree_right_text(fmt_size(nd->cap));
+	ImGui::TableSetColumnIndex(3); tree_right_text(fmt_size(nd->free));
+	ImGui::TableSetColumnIndex(4); tree_right_text(pct);
+	ImGui::TableSetColumnIndex(5);
+	ImGui::PushStyleColor(ImGuiCol_PlotHistogram, col);
+	ImGui::ProgressBar((float)frac, ImVec2(-FLT_MIN, 0), "");
+	ImGui::PopStyleColor();
+}
+
+/* Render recursivo de un nodo y sus hijos (una fila por nodo en la tabla). */
 static void tree_render_node(int id, bool show_zero)
 {
 	if (id >= g_tree.count)
@@ -231,39 +285,37 @@ static void tree_render_node(int id, bool show_zero)
 			break;
 		}
 	}
+
 	char label[128];
 	const char *nm = g_tree.name[id][0] ? g_tree.name[id] : "(sin nombre)";
-	/* Color por kind: isl=verde, buf=cian, region=amarillo, resto=gris. */
-	ImVec4 col =
-		nd->kind == RC_IPC_NODE_ISLAND ? ImVec4(0.4f, 0.9f, 0.5f, 1) :
-		nd->kind == RC_IPC_NODE_BUFFER ? ImVec4(0.4f, 0.8f, 1.0f, 1) :
-		nd->kind == RC_IPC_NODE_REGION ? ImVec4(0.9f, 0.8f, 0.3f, 1)
-					       : ImVec4(0.6f, 0.6f, 0.6f, 1);
+	const char *pre =
+		nd->kind == RC_IPC_NODE_BUFFER ? "[buf] " :
+		nd->kind == RC_IPC_NODE_REGION ? "[reg] " :
+		nd->kind == RC_IPC_NODE_UNNAMED ? "[res] " : "[isl] ";
+	snprintf(label, sizeof(label), "%s%s##t%d", pre, nm, id);
+
+	ImVec4 col = tree_kind_color((int)nd->kind);
+
+	ImGui::TableNextRow();
+	ImGui::TableSetColumnIndex(0);
 	ImGui::PushStyleColor(ImGuiCol_Text, col);
-	switch (nd->kind) {
-	case RC_IPC_NODE_BUFFER: snprintf(label, sizeof(label), "[buf] %s##t%d", nm, id); break;
-	case RC_IPC_NODE_REGION: snprintf(label, sizeof(label), "[reg] %s##t%d", nm, id); break;
-	case RC_IPC_NODE_UNNAMED: snprintf(label, sizeof(label), "[res] %s##t%d", nm, id); break;
-	default: snprintf(label, sizeof(label), "[isl] %s##t%d", nm, id); break;
-	}
-	snprintf(label + strlen(label), sizeof(label) - strlen(label),
-	         "  (used=%llu cap=%llu free=%llu)",
-	         (unsigned long long)nd->used,
-	         (unsigned long long)nd->cap,
-	         (unsigned long long)nd->free);
 	if (has_kids) {
 		if (ImGui::TreeNode(label)) {
+			tree_row_metrics(nd, col);
 			for (int i = id + 1; i < g_tree.count; i++) {
 				if (g_tree.nodes[i].parent_id == (uint32_t)id)
 					tree_render_node(i, show_zero);
 			}
 			ImGui::TreePop();
+		} else {
+			tree_row_metrics(nd, col);
 		}
 	} else {
 		ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_Leaf
 		                  | ImGuiTreeNodeFlags_NoTreePushOnOpen);
+		tree_row_metrics(nd, col);
 	}
-	ImGui::PopStyleColor(); /* PopStyleColor para el color por kind */
+	ImGui::PopStyleColor();
 }
 
 static void draw_tree(void)
@@ -285,11 +337,21 @@ static void draw_tree(void)
 		}
 	}
 	ImGui::Separator();
-	if (g_tree.count) {
+	if (g_tree.count &&
+	    ImGui::BeginTable("memtree", 6,
+	                      ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersV)) {
+		ImGui::TableSetupColumn("Node", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("Used", ImGuiTableColumnFlags_WidthFixed, 96);
+		ImGui::TableSetupColumn("Cap", ImGuiTableColumnFlags_WidthFixed, 96);
+		ImGui::TableSetupColumn("Free", ImGuiTableColumnFlags_WidthFixed, 96);
+		ImGui::TableSetupColumn("%", ImGuiTableColumnFlags_WidthFixed, 52);
+		ImGui::TableSetupColumn("Load", ImGuiTableColumnFlags_WidthFixed, 140);
+		ImGui::TableHeadersRow();
 		for (int i = 0; i < g_tree.count; i++) {
 			if (g_tree.nodes[i].parent_id == 0xFFFFFFFFu)
 				tree_render_node(i, g_tree.show_zero);
 		}
+		ImGui::EndTable();
 	}
 	ImGui::End();
 }
