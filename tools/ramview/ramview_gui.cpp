@@ -44,7 +44,9 @@ static bool rv_poll(Stats &s)
 	if (!s.has_pong) {
 		uint8_t buf[256];
 		if (rv_send(g_fd, RC_IPC_REQ_PING, NULL, 0) != 0) return false;
-		if (rv_recv_type(g_fd, RC_IPC_RESP_PONG, buf, sizeof(buf)) < 0) return false;
+		int r = rv_recv_type_nb(g_fd, RC_IPC_RESP_PONG, buf, sizeof(buf), 50);
+		if (r < 0) return false;          /* desconectado */
+		if (r == 0) return true;          /* aún sin datos; reintentar luego */
 		memcpy(&s.pong, buf, sizeof(s.pong));
 		s.has_pong = true;
 		return true;
@@ -53,8 +55,9 @@ static bool rv_poll(Stats &s)
 	/* Métricas */
 	uint8_t buf[1024];
 	if (rv_send(g_fd, RC_IPC_REQ_GET_METRICS, NULL, 0) != 0) return false;
-	int n = rv_recv_type(g_fd, RC_IPC_RESP_METRICS, buf, sizeof(buf));
-	if (n < 0) return false;
+	int r = rv_recv_type_nb(g_fd, RC_IPC_RESP_METRICS, buf, sizeof(buf), 50);
+	if (r < 0) return false;              /* desconectado */
+	if (r == 0) return true;              /* aún sin datos; no actualizar aún */
 	memcpy(&s.met, buf, sizeof(s.met));
 	s.has_met = true;
 	return true;
@@ -116,7 +119,7 @@ static void rv_fetch_leaks(void)
 	uint8_t buf[RC_IPC_LEAK_MAX * sizeof(ramcast_ipc_leak_t)
 	            + RC_IPC_LEAK_STRPOOL];
 	if (rv_send(g_fd, RC_IPC_REQ_LEAK_REPORT, NULL, 0) != 0) return;
-	int ln = rv_recv_type(g_fd, RC_IPC_RESP_LEAK, buf, sizeof(buf));
+	int ln = rv_recv_type_nb(g_fd, RC_IPC_RESP_LEAK, buf, sizeof(buf), 200);
 	if (ln < 0) return;
 
 	size_t str_off = RC_IPC_LEAK_MAX * sizeof(ramcast_ipc_leak_t);
@@ -228,8 +231,9 @@ static void rv_fetch_tree(void)
 	uint8_t buf[RC_IPC_TREE_MAXNODES * sizeof(ramcast_ipc_node_t)
 	            + RC_IPC_TREE_STRPOOL];
 	if (rv_send(g_fd, RC_IPC_REQ_GET_TREE, NULL, 0) != 0) return;
-	int ln = rv_recv_type(g_fd, RC_IPC_RESP_TREE, buf, sizeof(buf));
-	if (ln < 0) return;
+	int ln = rv_recv_type_nb(g_fd, RC_IPC_RESP_TREE, buf, sizeof(buf), 50);
+	if (ln < 0) return;      /* desconectado */
+	if (ln == 0) return;     /* aún sin datos; el auto-refresh reintenta */
 	g_tree.fetched = true;
 
 	int n = 0;
@@ -411,7 +415,7 @@ static void draw_control(Stats &s)
 		uint8_t buf[256];
 		if (g_fd >= 0) {
 			rv_send(g_fd, RC_IPC_REQ_CHECK, NULL, 0);
-			int n = rv_recv_type(g_fd, RC_IPC_RESP_CHECK, buf, sizeof(buf));
+			int n = rv_recv_type_nb(g_fd, RC_IPC_RESP_CHECK, buf, sizeof(buf), 200);
 			if (n >= 0) {
 				ramcast_ipc_check_t c; memcpy(&c, buf, sizeof(c));
 				ImGui::OpenPopup(c.status ? "Check: CORRUPTION" : "Check: OK");
@@ -432,7 +436,7 @@ static void draw_control(Stats &s)
 		l.log_level = level;
 		uint8_t buf[16];
 		rv_send(g_fd, RC_IPC_REQ_SET_DBG_LEVEL, &l, sizeof(l));
-		rv_recv_type(g_fd, RC_IPC_RESP_ACK, buf, sizeof(buf));
+		rv_recv_type_nb(g_fd, RC_IPC_RESP_ACK, buf, sizeof(buf), 200);
 	}
 	ImGui::End();
 }

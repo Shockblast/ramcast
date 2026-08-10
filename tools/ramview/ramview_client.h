@@ -9,6 +9,9 @@
 #include <string.h>
 #include <stdint.h>
 #include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 
@@ -76,6 +79,46 @@ static inline int rv_recv_type(int fd, uint8_t want, void *payload, size_t max)
 		if (t == want) return (int)len;
 	}
 	return -1;
+}
+
+/* --- Recepción no-bloqueante para la GUI.
+ * Poll hasta `timeout_ms` buscando un mensaje de tipo `want`.
+ * Retorna: len (>0) = mensaje recibido;  0 = timeout, aún sin datos / conexión
+ * viva (el caller repite el intento más tarde); -1 = error o desconexión.
+ * No bloquea indefinidamente: el render loop de la GUI nunca se congela. --- */
+static inline int rv_recv_type_nb(int fd, uint8_t want, void *payload,
+                                  size_t max, int timeout_ms)
+{
+	for (;;) {
+		struct pollfd p = { fd, POLLIN, 0 };
+		int pr = poll(&p, 1, timeout_ms);
+		if (pr < 0) return -1;
+		if (pr == 0) return 0;               /* timeout: reintenta luego */
+
+		uint8_t hdr[RC_IPC_HEADER_SIZE];
+		size_t got = 0;
+		while (got < sizeof(hdr)) {
+			ssize_t r = read(fd, hdr + got, sizeof(hdr) - got);
+			if (r <= 0) return -1;           /* EOF/reset */
+			got += (size_t)r;
+		}
+		uint32_t magic, len, seq; uint16_t ver, flags; uint8_t t;
+		memcpy(&magic, hdr + 0, 4);
+		memcpy(&ver,  hdr + 4, 2);
+		memcpy(&flags, hdr + 6, 2);
+		memcpy(&len,  hdr + 8, 4);
+		memcpy(&t,    hdr + 12, 1);
+		memcpy(&seq,  hdr + 13, 4);
+		if (magic != RC_IPC_MAGIC || ver != RC_IPC_PROTO_VERSION) return -1;
+		if (len > max) return -1;
+		size_t pg = 0;
+		while (pg < len) {
+			ssize_t r = read(fd, (uint8_t *)payload + pg, len - pg);
+			if (r <= 0) return -1;
+			pg += (size_t)r;
+		}
+		if (t == want) return (int)len;
+	}
 }
 
 #endif /* RAMVIEW_CLIENT_H */
