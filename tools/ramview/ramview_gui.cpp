@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <csignal>
 #include <cfloat>
+#include <fcntl.h>
 
 #include <SDL.h>
 #include <SDL_opengl.h>
@@ -473,6 +474,10 @@ int main(int argc, char **argv)
 	ImGui_ImplOpenGL3_Init("#version 150");
 
 	g_fd = rv_connect(sock);
+	if (g_fd >= 0) {
+		int fl = fcntl(g_fd, F_GETFL, 0);
+		fcntl(g_fd, F_SETFL, fl | O_NONBLOCK);
+	}
 	g_connected = (g_fd >= 0);
 	Stats s; memset(&s, 0, sizeof(s));
 	if (g_connected) rv_poll(s);
@@ -498,6 +503,7 @@ int main(int argc, char **argv)
 				/* El server se desconectó (app crasheó/terminó). */
 				if (g_fd >= 0) { close(g_fd); g_fd = -1; }
 				g_connected = false;
+				rv_rgot = rv_rpos = 0;
 				s.has_pong = s.has_met = false;
 				g_tree.count = g_tree.fetched = 0;
 				g_leaks.count = 0;
@@ -509,8 +515,11 @@ int main(int argc, char **argv)
 			s_last_try = now;
 			int fd = rv_connect(sock);
 			if (fd >= 0) {
+				int fl = fcntl(fd, F_GETFL, 0);
+				fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 				g_fd = fd;
 				g_connected = true;
+				rv_rgot = rv_rpos = 0;
 				s.has_pong = s.has_met = false;
 				g_tree.count = g_tree.fetched = 0;
 				g_leaks.count = 0;

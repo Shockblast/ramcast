@@ -81,43 +81,80 @@ static inline int rv_recv_type(int fd, uint8_t want, void *payload, size_t max)
 	return -1;
 }
 
-/* --- Recepción no-bloqueante para la GUI.
- * Poll hasta `timeout_ms` buscando un mensaje de tipo `want`.
- * Retorna: len (>0) = mensaje recibido;  0 = timeout, aún sin datos / conexión
- * viva (el caller repite el intento más tarde); -1 = error o desconexión.
- * No bloquea indefinidamente: el render loop de la GUI nunca se congela. --- */
+/* --- Recepción no-bloqueante para la GUI (procesa mensajes partidos).
+ * El fd debe estar en O_NONBLOCK. Acumula bytes en un buffer persistente
+ * hasta completar un mensaje de tipo `want`, sin bloquear nunca el render
+ * loop de la GUI. Retorna: len (>0) = mensaje recibido y copiado a payload;
+ * 0 = aún sin mensaje completo / sin datos; -1 = error o desconexión.
+ * Los mensajes completos de otros tipos se descartan avanzando el buffer. --- */
+#define RV_RECV_BUF 65536
+static uint8_t rv_rbuf[RV_RECV_BUF];
+static size_t   rv_rgot = 0, rv_rpos = 0;
+
 static inline int rv_recv_type_nb(int fd, uint8_t want, void *payload,
                                   size_t max, int timeout_ms)
 {
 	for (;;) {
-		struct pollfd p = { fd, POLLIN, 0 };
-		int pr = poll(&p, 1, timeout_ms);
-		if (pr < 0) return -1;
-		if (pr == 0) return 0;               /* timeout: reintenta luego */
+		/* Compactar si el buffer está lleno con datos ya consumidos al
+		 * inicio (evita quedarse sin espacio para seguir acumulando). */
+		if (rv_rgot == sizeof(rv_rbuf) && rv_rpos > 0) {
+			size_t left = rv_rgot - rv_rpos;
+			memmove(rv_rbuf, rv_rbuf + rv_rpos, left);
+			rv_rgot = left;
+			rv_rpos = 0;
+		}
+		/* Consumir todo lo disponible ahora (read no-bloqueante). */
+		for (;;) {
+			ssize_t r = read(fd, rv_rbuf + rv_rgot,
+			                 sizeof(rv_rbuf) - rv_rgot);
+			if (r < 0) {
+				if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+				return -1;                    /* error real */
+			}
+			if (r == 0) return -1;            /* EOF / reset */
+			rv_rgot += (size_t)r;
+		}
 
-		uint8_t hdr[RC_IPC_HEADER_SIZE];
-		size_t got = 0;
-		while (got < sizeof(hdr)) {
-			ssize_t r = read(fd, hdr + got, sizeof(hdr) - got);
-			if (r <= 0) return -1;           /* EOF/reset */
-			got += (size_t)r;
+		if (rv_rgot == rv_rpos) {
+			/* Sin datos pendientes: esperar (con timeout) datos nuevos. */
+			rv_rgot = rv_rpos = 0;
+			struct pollfd p = { fd, POLLIN, 0 };
+			int pr = poll(&p, 1, timeout_ms);
+			if (pr < 0) return -1;
+			if (pr == 0) return 0;            /* timeout: reintenta luego */
+			continue;                          /* vuelve a leer */
 		}
+
+		/* ¿Hay un header/tamaño completo? */
+		if (rv_rgot - rv_rpos < RC_IPC_HEADER_SIZE)
+			return 0;                          /* esperando el resto del header */
+
 		uint32_t magic, len, seq; uint16_t ver, flags; uint8_t t;
-		memcpy(&magic, hdr + 0, 4);
-		memcpy(&ver,  hdr + 4, 2);
-		memcpy(&flags, hdr + 6, 2);
-		memcpy(&len,  hdr + 8, 4);
-		memcpy(&t,    hdr + 12, 1);
-		memcpy(&seq,  hdr + 13, 4);
-		if (magic != RC_IPC_MAGIC || ver != RC_IPC_PROTO_VERSION) return -1;
+		const uint8_t *hp = rv_rbuf + rv_rpos;
+		memcpy(&magic, hp + 0, 4);
+		memcpy(&ver,   hp + 4, 2);
+		memcpy(&flags, hp + 6, 2);
+		memcpy(&len,   hp + 8, 4);
+		memcpy(&t,     hp + 12, 1);
+		memcpy(&seq,   hp + 13, 4);
+		if (magic != RC_IPC_MAGIC || ver != RC_IPC_PROTO_VERSION)
+			return -1;
 		if (len > max) return -1;
-		size_t pg = 0;
-		while (pg < len) {
-			ssize_t r = read(fd, (uint8_t *)payload + pg, len - pg);
-			if (r <= 0) return -1;
-			pg += (size_t)r;
+
+		/* ¿Está el mensaje completo en el buffer? */
+		size_t msglen = RC_IPC_HEADER_SIZE + len;
+		if (rv_rgot - rv_rpos < msglen)
+			return 0;                          /* esperando el resto del payload */
+
+		const uint8_t *msg = rv_rbuf + rv_rpos + RC_IPC_HEADER_SIZE;
+		int out = 0;
+		if (t == want) {
+			memcpy((uint8_t *)payload, msg, len);
+			out = (int)len;
 		}
-		if (t == want) return (int)len;
+		rv_rpos += msglen;                     /* descarta este mensaje */
+		if (out > 0) return out;               /* era el que buscábamos */
+		/* Era otro tipo: seguir recorriendo el buffer. */
 	}
 }
 
