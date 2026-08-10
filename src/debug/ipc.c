@@ -23,6 +23,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -708,6 +709,7 @@ static int ipc_open_tcp(uint16_t port)
 int Mem_DebugServerStartUnix(const char *socket_path)
 {
 	if (!socket_path) return -1;
+	signal(SIGPIPE, SIG_IGN);   /* write() a cliente muerto no debe matar el proceso */
 	pthread_mutex_lock(&g_srv.lock);
 	if (g_srv.listener >= 0) { pthread_mutex_unlock(&g_srv.lock); return 0; }
 	int fd = ipc_open_unix(socket_path);
@@ -724,6 +726,7 @@ int Mem_DebugServerStartUnix(const char *socket_path)
 
 int Mem_DebugServerStartTcp(uint16_t port)
 {
+	signal(SIGPIPE, SIG_IGN);   /* write() a cliente muerto no debe matar el proceso */
 	pthread_mutex_lock(&g_srv.lock);
 	if (g_srv.listener >= 0) { pthread_mutex_unlock(&g_srv.lock); return 0; }
 	int fd = ipc_open_tcp(port);
