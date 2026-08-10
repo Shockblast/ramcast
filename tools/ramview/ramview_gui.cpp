@@ -180,6 +180,45 @@ struct TreeState {
 };
 static TreeState g_tree = { .auto_refresh = true };
 
+/* --- Pico (peak) de uso por nodo, rastreado en la GUI. --- */
+struct PeakSlot {
+	uint64_t lo, hi, cap;   /* identidad del nodo (rango + capacidad) */
+	uint64_t peak;          /* máximo `used` visto en esta sesión */
+};
+#define RV_PEAK_CAP 512
+static PeakSlot g_peak[RV_PEAK_CAP];
+static int      g_peak_count = 0;
+
+/* actualiza el pico para un nodo y devuelve su valor. */
+static uint64_t tree_peak_for(const ramcast_ipc_node_t *nd)
+{
+	uint64_t m = nd->used;
+	for (int i = 0; i < g_peak_count; i++) {
+		if (g_peak[i].lo == nd->addr_lo && g_peak[i].hi == nd->addr_hi &&
+		    g_peak[i].cap == nd->cap) {
+			if (nd->used > g_peak[i].peak)
+				g_peak[i].peak = nd->used;
+			return g_peak[i].peak;
+		}
+	}
+	if (g_peak_count < RV_PEAK_CAP) {
+		g_peak[g_peak_count].lo   = nd->addr_lo;
+		g_peak[g_peak_count].hi   = nd->addr_hi;
+		g_peak[g_peak_count].cap  = nd->cap;
+		g_peak[g_peak_count].peak = nd->used;
+		g_peak_count++;
+	}
+	return m;
+}
+
+static void tree_peak_reset(void)
+{
+	g_peak_count = 0;
+}
+
+/* cache del pico para el snapshot actual (evita re-scan en cada fila). */
+static uint64_t g_tree_peak_cache[RV_TREE_CAP];
+
 static void rv_fetch_tree(void)
 {
 	g_tree.count = 0;
@@ -211,6 +250,8 @@ static void rv_fetch_tree(void)
 		n++;
 	}
 	g_tree.count = n;
+	for (int i = 0; i < n; i++)
+		g_tree_peak_cache[i] = tree_peak_for(&g_tree.nodes[i]);
 }
 
 /* Tamaño legible (B/KB/MB). */
@@ -245,7 +286,8 @@ static void tree_right_text(const char *txt)
 }
 
 /* Rellena las columnas used/cap/free/%/barra de la fila actual. */
-static void tree_row_metrics(const ramcast_ipc_node_t *nd, const ImVec4 &col)
+static void tree_row_metrics(const ramcast_ipc_node_t *nd, uint64_t peak,
+                             const ImVec4 &col)
 {
 	double cap = (double)nd->cap;
 	double frac = (cap > 0) ? (double)nd->used / cap : 0.0;
@@ -259,8 +301,9 @@ static void tree_row_metrics(const ramcast_ipc_node_t *nd, const ImVec4 &col)
 	ImGui::TableSetColumnIndex(1); tree_right_text(fmt_size(nd->used));
 	ImGui::TableSetColumnIndex(2); tree_right_text(fmt_size(nd->cap));
 	ImGui::TableSetColumnIndex(3); tree_right_text(fmt_size(nd->free));
-	ImGui::TableSetColumnIndex(4); tree_right_text(pct);
-	ImGui::TableSetColumnIndex(5);
+	ImGui::TableSetColumnIndex(4); tree_right_text(fmt_size(peak));
+	ImGui::TableSetColumnIndex(5); tree_right_text(pct);
+	ImGui::TableSetColumnIndex(6);
 	ImGui::PushStyleColor(ImGuiCol_PlotHistogram, col);
 	ImGui::ProgressBar((float)frac, ImVec2(-FLT_MIN, 0), "");
 	ImGui::PopStyleColor();
@@ -301,19 +344,19 @@ static void tree_render_node(int id, bool show_zero)
 	ImGui::PushStyleColor(ImGuiCol_Text, col);
 	if (has_kids) {
 		if (ImGui::TreeNode(label)) {
-			tree_row_metrics(nd, col);
+			tree_row_metrics(nd, g_tree_peak_cache[id], col);
 			for (int i = id + 1; i < g_tree.count; i++) {
 				if (g_tree.nodes[i].parent_id == (uint32_t)id)
 					tree_render_node(i, show_zero);
 			}
 			ImGui::TreePop();
 		} else {
-			tree_row_metrics(nd, col);
+			tree_row_metrics(nd, g_tree_peak_cache[id], col);
 		}
 	} else {
 		ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_Leaf
 		                  | ImGuiTreeNodeFlags_NoTreePushOnOpen);
-		tree_row_metrics(nd, col);
+		tree_row_metrics(nd, g_tree_peak_cache[id], col);
 	}
 	ImGui::PopStyleColor();
 }
@@ -338,12 +381,13 @@ static void draw_tree(void)
 	}
 	ImGui::Separator();
 	if (g_tree.count &&
-	    ImGui::BeginTable("memtree", 6,
+	    ImGui::BeginTable("memtree", 7,
 	                      ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersV)) {
 		ImGui::TableSetupColumn("Node", ImGuiTableColumnFlags_WidthStretch);
 		ImGui::TableSetupColumn("Used", ImGuiTableColumnFlags_WidthFixed, 96);
 		ImGui::TableSetupColumn("Cap", ImGuiTableColumnFlags_WidthFixed, 96);
 		ImGui::TableSetupColumn("Free", ImGuiTableColumnFlags_WidthFixed, 96);
+		ImGui::TableSetupColumn("Peak", ImGuiTableColumnFlags_WidthFixed, 96);
 		ImGui::TableSetupColumn("%", ImGuiTableColumnFlags_WidthFixed, 52);
 		ImGui::TableSetupColumn("Load", ImGuiTableColumnFlags_WidthFixed, 140);
 		ImGui::TableHeadersRow();
@@ -442,7 +486,34 @@ int main(int argc, char **argv)
 		ImGui::NewFrame();
 
 		static bool auto_refresh = true;
-		if (auto_refresh && g_connected) rv_poll(s);
+		static uint32_t s_last_try = 0;
+		const uint32_t now = SDL_GetTicks();
+
+		if (g_connected) {
+			if (auto_refresh && !rv_poll(s)) {
+				/* El server se desconectó (app crasheó/terminó). */
+				if (g_fd >= 0) { close(g_fd); g_fd = -1; }
+				g_connected = false;
+				s.has_pong = s.has_met = false;
+				g_tree.count = g_tree.fetched = 0;
+				g_leaks.count = 0;
+				tree_peak_reset();
+				s_last_try = now;
+			}
+		} else if (now - s_last_try >= 1000) {
+			/* Reconexión automática (1 Hz) mientras el server esté caído. */
+			s_last_try = now;
+			int fd = rv_connect(sock);
+			if (fd >= 0) {
+				g_fd = fd;
+				g_connected = true;
+				s.has_pong = s.has_met = false;
+				g_tree.count = g_tree.fetched = 0;
+				g_leaks.count = 0;
+				tree_peak_reset();
+				rv_poll(s);
+			}
+		}
 
 		ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
 		draw_overview(s);
@@ -452,6 +523,18 @@ int main(int argc, char **argv)
 
 		ImGui::Begin("Connection");
 		ImGui::Text("socket: %s", sock);
+		ImGui::TextUnformatted(g_connected ? "status: connected"
+		                                  : "status: not connected");
+		ImGui::SameLine();
+		if (ImGui::Button("Reconnect") && !g_connected) {
+			if (g_fd >= 0) { close(g_fd); g_fd = -1; }
+			g_connected = false;
+			s.has_pong = s.has_met = false;
+			g_tree.count = g_tree.fetched = 0;
+			g_leaks.count = 0;
+			tree_peak_reset();
+			s_last_try = 0;   /* reintento inmediato en el próximo frame */
+		}
 		ImGui::Checkbox("auto refresh", &auto_refresh);
 		ImGui::End();
 
