@@ -1,10 +1,10 @@
 /*
- * ramview_cli.c - Cliente de consola del monitor remoto RAMView.
+ * ramview_cli.c - Console client of the remote RAMView monitor.
  *
- * Se conecta al servidor IPC de una app instrumentada con el debug companion
- * y muestra su estado: handshake, métricas e integridad.
+ * Connects to the IPC server of an app instrumented with the debug companion
+ * and shows its state: handshake, metrics and integrity.
  *
- * Uso: ramview_cli [socket_path] [--check] [--leak] [--tree]
+ * Usage: ramview_cli [socket_path] [--check] [--leak] [--tree]
  */
 
 #include <stdio.h>
@@ -14,7 +14,7 @@
 
 #include "ramview_client.h"
 
-/* Imprime el árbol jerárquico de memoria (RESP_TREE). */
+/* Prints the hierarchical memory tree (RESP_TREE). */
 static void cli_print_tree(const uint8_t *lbuf, long ln, int show_zero)
 {
 	size_t str_off = RC_IPC_TREE_MAXNODES * sizeof(ramcast_ipc_node_t);
@@ -99,7 +99,7 @@ int main(int argc, char **argv)
 
 	if (do_leak) {
 		rv_send(fd, RC_IPC_REQ_LEAK_REPORT, NULL, 0);
-		/* La respuesta puede llegar fragmentada como un único mensaje. */
+		/* The response may arrive as a single segmented message. */
 		uint8_t lbuf[RC_IPC_LEAK_MAX * sizeof(ramcast_ipc_leak_t)
 		             + RC_IPC_LEAK_STRPOOL];
 		int ln = rv_recv_type(fd, RC_IPC_RESP_LEAK, lbuf, sizeof(lbuf));

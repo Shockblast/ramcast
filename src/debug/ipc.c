@@ -1,19 +1,19 @@
 /*
- * ipc.c - Servidor IPC del debug companion para el monitor remoto (RAMView).
+ * ipc.c - IPC server of the debug companion for the remote monitor (RAMView).
  *
- * Sirve métricas/eventos y responde comandos de control (CHECK, LEAK_REPORT,
- * SNAPSHOT, SET_DBG_LEVEL) a una herramienta externa. v0: Linux (af_unix/TCP).
+ * Serves metrics/events and answers control commands (CHECK, LEAK_REPORT,
+ * SNAPSHOT, SET_DBG_LEVEL) to an external tool. v0: Linux (af_unix/TCP).
  *
- * Concurrencia:
- *   - Modo thread   : se lanza un hilo dedicado al aceptar un cliente.
- *   - Modo poll     : `Mem_DebugServerPoll()` se llama desde el main loop de la
- *                     app (evita hilos por completo).
- * Se mantiene una mutex propia para no tocar los locks internos de ramcast;
- * las llamadas a API pública del debug (Mem_Check, etc.) se realizan bajo la
- * mutex del debug ya existente (recursivo) y NO bajo esta mutex IPC.
+ * Concurrency:
+ *   - Thread mode: a dedicated thread is spawned upon accepting a client.
+ *   - Poll mode  : `Mem_DebugServerPoll()` is called from the app main loop
+ *                  (avoids threads altogether).
+ * A private mutex is kept so as not to touch ramcast's internal locks; calls
+ * to public debug API (Mem_Check, etc.) run under the existing (recursive)
+ * debug mutex and NOT under this IPC mutex.
  *
- * Throttling / dedupe: `ramcast_debug_ipc_notify()` marca métricas como sucias.
- * Solo se emiten METRICS cuando hay cambios y como mucho a 20 Hz.
+ * Throttling / dedupe: `ramcast_debug_ipc_notify()` marks metrics as dirty.
+ * METRICS are only emitted on changes and at most at 20 Hz.
  */
 
 #include <stdint.h>
@@ -37,39 +37,39 @@
 #include <ramcast/internal/types.h>
 #include "debug_internal.h"
 
-/* Máxima frecuencia de envío de métricas (ms) = 20 Hz. */
+/* Maximum metrics send rate (ms) = 20 Hz. */
 #define IPC_METRICS_MIN_INTERVAL_MS 50u
-/* Máxima frecuencia de envío del árbol (ms) = 2 Hz (más grande que métricas). */
+/* Maximum tree send rate (ms) = 2 Hz (slower than metrics). */
 #define IPC_TREE_MIN_INTERVAL_MS 500u
-/* Tamaño de buffer de lectura/write de mensajes. */
+/* Message read/write buffer size. */
 #define IPC_IO_BUFSZ 4096u
-/* Máximo de entradas de pery struct en una respuesta de leaks. */
+/* Max entries of per-struct in a leaks response. */
 #define IPC_LEAK_MAX      RC_IPC_LEAK_MAX
-/* Máximo acumulado de strings de archivo en la respuesta de leaks. */
+/* Max accumulated file strings in a leaks response. */
 #define IPC_LEAK_STRPOOL  RC_IPC_LEAK_STRPOOL
 
-/* Mutex global recursiva que protege el alloc/free (platform/linux/lock.h).
- * Se toma para construir el árbol con una instantánea consistente de las
- * listas de islands/buffers/regiones mientras la app aloja en otro hilo. */
+/* Recursive global mutex that protects alloc/free (platform/linux/lock.h).
+ * Taken to build the tree with a consistent snapshot of the
+ * island/buffer/region lists while the app allocates on another thread. */
 extern pthread_mutex_t managed_mutex;
 
 typedef struct {
-	int         listener;       /* fd del listener (af_unix o TCP) */
-	int         client;         /* fd del cliente actual, o -1 */
+	int         listener;       /* listener fd (af_unix or TCP) */
+	int         client;         /* current client fd, or -1 */
 	char        is_tcp;         /* 1 = TCP, 0 = af_unix */
-	pthread_t   thread;         /* hilo de aceptación */
+	pthread_t   thread;         /* accepting thread */
 	int         thread_running;
-int        poll_mode;      /* 1 = el usuario llama Mem_DebugServerPoll */
-	unsigned   subscribed;     /* el cliente pidió SUBSCRIBE */
+int        poll_mode;      /* 1 = user calls Mem_DebugServerPoll */
+	unsigned   subscribed;     /* client asked for SUBSCRIBE */
 	pthread_mutex_t lock;
 
 	/* Throttle */
-	uint32_t    dirty;          /* contador de "hay cambios que reportar" */
-	uint32_t    tree_dirty;     /* el árbol cambió (stream NODE_DIRTY/tree) */
+	uint32_t    dirty;          /* counter of "there are changes to report" */
+	uint32_t    tree_dirty;     /* the tree changed (NODE_DIRTY/tree stream) */
 	uint64_t    last_metrics_ms;
 	uint64_t    last_tree_ms;
-	uint32_t    seq_msg;        /* seq de mensajes salientes */
-	uint32_t    seq_event;      /* seq de eventos */
+	uint32_t    seq_msg;        /* seq of outgoing messages */
+	uint32_t    seq_event;      /* seq of events */
 } ramcast_ipc_srv_t;
 
 static ramcast_ipc_srv_t g_srv = { .listener = -1, .client = -1 };
@@ -82,13 +82,13 @@ static uint64_t ipc_now_ms(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* Framing: escribe el header; payload ya en `buf` (blob LE).          */
+/* Framing: writes the header; payload already in `buf` (LE blob).       */
 /* ------------------------------------------------------------------ */
 static int ipc_send_msg(int fd, uint8_t type, uint16_t flags,
                         const void *payload, size_t plen)
 {
 	uint8_t hdr[RC_IPC_HEADER_SIZE];
-	uint32_t host_magic = RC_IPC_MAGIC; /* LE bajo x86_64; valida PONG */
+	uint32_t host_magic = RC_IPC_MAGIC; /* LE on x86_64; validates PONG */
 
 	memcpy(hdr + 0,  &host_magic,      4);
 	{ uint16_t ver = RC_IPC_PROTO_VERSION; memcpy(hdr + 4, &ver, 2); }
@@ -97,9 +97,9 @@ static int ipc_send_msg(int fd, uint8_t type, uint16_t flags,
 	{ uint8_t  t   = type;                 memcpy(hdr + 12, &t, 1); }
 	{ uint32_t s   = g_srv.seq_msg++;      memcpy(hdr + 13, &s, 4); }
 
-	/* MSG_NOSIGNAL: nunca acarrear SIGPIPE por escribir a un cliente muerto,
-	   sin importar la disposición de la señal del proceso. El write() falla
-	   (EPIPE) y el caller decide; no mata el juego. */
+	/* MSG_NOSIGNAL: never raise SIGPIPE by writing to a dead client,
+	   regardless of the process signal disposition. The write() fails
+	   (EPIPE) and the caller decides; it does not kill the game. */
 	if (send(fd, hdr, RC_IPC_HEADER_SIZE, MSG_NOSIGNAL) != RC_IPC_HEADER_SIZE)
 		return -1;
 	if (plen && send(fd, payload, plen, MSG_NOSIGNAL) != (ssize_t)plen)
@@ -107,10 +107,10 @@ static int ipc_send_msg(int fd, uint8_t type, uint16_t flags,
 	return 0;
 }
 
-/* Lee un header completo. Retorna:
- *   1 = header completo leído (llenar *h)
- *   0 = no hay datos aún (EAGAIN) en fd no-bloqueante
- *  -1 = EOF o error (cliente desconectado)
+/* Reads a full header. Returns:
+ *   1 = full header read (fill *h)
+ *   0 = no data yet (EAGAIN) on a non-blocking fd
+ *  -1 = EOF or error (client disconnected)
  */
 static int ipc_recv_hdr(int fd, ramcast_ipc_header_t *h)
 {
@@ -121,7 +121,7 @@ static int ipc_recv_hdr(int fd, ramcast_ipc_header_t *h)
 		if (r == 0) return -1;              /* EOF */
 		if (r < 0) {
 			if (errno == EAGAIN || errno == EWOULDBLOCK)
-				return (got > 0) ? -1 : 0;   /* parcial sin final = corrupto */
+				return (got > 0) ? -1 : 0;   /* partial without end = corrupt */
 			if (errno == EINTR) return -1;
 			return -1;
 		}
@@ -136,7 +136,7 @@ static int ipc_recv_hdr(int fd, ramcast_ipc_header_t *h)
 	return 1;
 }
 
-/* Evita que -O2 inline y analice (mal) el rango de len llegando a read(). */
+/* Avoids -O2 inlining and (wrongly) reasoning about the len range into read(). */
 static __attribute__((noinline))
 int ipc_recv_payload(int fd, uint32_t len, uint8_t *out)
 {
@@ -152,7 +152,7 @@ int ipc_recv_payload(int fd, uint32_t len, uint8_t *out)
 }
 
 /* ------------------------------------------------------------------ */
-/* Recolección de métricas agregadas desde el estado global.           */
+/* Collection of aggregated metrics from the global state.          */
 /* ------------------------------------------------------------------ */
 static void ipc_collect_metrics(ramcast_ipc_metrics_t *m)
 {
@@ -167,7 +167,7 @@ static void ipc_collect_metrics(ramcast_ipc_metrics_t *m)
 		m->island_count++;
 		m->bytes_used += isl->used;
 	}
-	/* managed heap: recorrer la free-list para histograma de bloques libres */
+	/* managed heap: walk the free-list to histogram the free blocks */
 	m->max_frag_size = 0;
 	for (b = ramcast_fast_head; b; b = b->next) {
 		size_t sz = b->size;
@@ -199,9 +199,9 @@ static void ipc_send_metrics(int fd)
 	ipc_send_msg(fd, RC_IPC_RESP_METRICS, 0, &m, sizeof(m));
 }
 
-/* Serializa las fugas del tracker como respuesta tipada RC_IPC_RESP_LEAK.
- * Layout: [leak *n][blob de strings de file]. Cada .file_off apunta dentro
- * del blob (offset relativo al inicio del payload). */
+/* Serializes the tracker leaks as a typed RC_IPC_RESP_LEAK response.
+ * Layout: [leak *n][file string blob]. Each .file_off points into the blob
+ * (offset relative to the start of the payload). */
 static int ipc_send_leak_report(int fd)
 {
 	if (!debug_tracker || debug_tracker->entry_count <= 0) {
@@ -212,7 +212,7 @@ static int ipc_send_leak_report(int fd)
 	static uint8_t buf[IPC_LEAK_MAX * sizeof(ramcast_ipc_leak_t)
 	                   + IPC_LEAK_STRPOOL];
 	const size_t str_off = IPC_LEAK_MAX * sizeof(ramcast_ipc_leak_t);
-	size_t sptr = str_off;      /* cursor de escritura del blob */
+	size_t sptr = str_off;      /* blob write cursor */
 	unsigned n = 0;
 
 	for (int i = 0;
@@ -244,7 +244,7 @@ static int ipc_send_leak_report(int fd)
 		n++;
 	}
 
-	/* Cero el resto de cabeceras por si el cliente espera un array fijo. */
+	/* Zero the remaining headers in case the client expects a fixed array. */
 	if (n < IPC_LEAK_MAX) {
 		memset(buf + n * sizeof(ramcast_ipc_leak_t), 0,
 		       (IPC_LEAK_MAX - n) * sizeof(ramcast_ipc_leak_t));
@@ -254,12 +254,12 @@ static int ipc_send_leak_report(int fd)
 }
 
 /* ------------------------------------------------------------------ */
-/* Fase 2 — Árbol jerárquico (GET_TREE).                               */
+/* Phase 2 - Hierarchical tree (GET_TREE).                            */
 /* ------------------------------------------------------------------ */
-/* Contención de rango: una región pertenece al contenedor más pequeño
- * (buffer si cabe en su rango, si no el island). El resto sin nombrar
- * (used del padre - suma de hijos nombrados) se reporta como UNNAMED.
- * Conservación garantizada: used(island) = Σbuffer + Σregion + resto. */
+/* Range containment: a region belongs to the smallest container that fully
+ * holds its range (a buffer if it fits, otherwise the island). The unnamed
+ * remainder (parent used - sum of claimed children) is reported as UNNAMED.
+ * Conservation guaranteed: used(island) = sum(buffers) + sum(regions) + rest. */
 static size_t ipc_buffers_used(ramcast_island_t isl)
 {
 	size_t sum = 0;
@@ -271,11 +271,11 @@ static size_t ipc_buffers_used(ramcast_island_t isl)
 	return sum;
 }
 
-/* ----- Contención de rangos (Fase 2, con anidación región->región) ---- */
+/* ----- Range containment (Phase 2, with region->region nesting) ---- */
 typedef struct {
 	int kind;               /* ISLAND | BUFFER | REGION */
 	void *ptr;              /* island / ramcast_buffer_t / region */
-	uintptr_t lo, hi;       /* rango [lo, hi) del contenedor */
+	uintptr_t lo, hi;       /* range [lo, hi) of the container */
 } ipc_container_t;
 
 static int ipc_range_contains(uintptr_t clo, uintptr_t chi,
@@ -286,8 +286,8 @@ static int ipc_range_contains(uintptr_t clo, uintptr_t chi,
 	return clo <= rlo && chi >= rhi;
 }
 
-/* Menor contenedor que contiene por completo la región `r` dentro de `isl`.
- * Busca entre buffers y regiones (excluyendo r). Si no hay, ISLAND. */
+/* Smallest container that fully holds region `r` within `isl`.
+ * Searches among buffers and regions (excluding r). If none, ISLAND. */
 static ipc_container_t ipc_region_parent(ramcast_island_t isl,
 					const struct ramcast_region_s *r)
 {
@@ -329,7 +329,7 @@ static int ipc_parent_is(const ipc_container_t *p, int kind, const void *ptr)
 	return p->kind == kind && p->ptr == ptr;
 }
 
-/* Suma used de las regiones de `isl` cuyo contenedor directo es `par`. */
+/* Sum used of the regions of `isl` whose direct container is `par`. */
 static size_t ipc_region_direct_used(ramcast_island_t isl,
 				     const ipc_container_t *par)
 {
@@ -346,7 +346,7 @@ static size_t ipc_region_direct_used(ramcast_island_t isl,
 	return sum;
 }
 
-/* Nodo para declarar la región `r` como contenedor de sus hijos. */
+/* Container declaring region `r` as the container of its children. */
 static ipc_container_t ipc_container_of_region(const struct ramcast_region_s *r)
 {
 	ipc_container_t c = { RC_IPC_NODE_REGION, (void *)r,
@@ -354,14 +354,14 @@ static ipc_container_t ipc_container_of_region(const struct ramcast_region_s *r)
 	return c;
 }
 
-/* Declaración previa (definida más abajo). */
+/* Forward declaration (defined below). */
 static int ipc_tree_add_node(ramcast_ipc_node_t *nodes, const char **names,
 			     size_t max, size_t *n, uint32_t id, uint32_t parent,
 			     uint32_t kind, uint64_t used, uint64_t cap,
 			     uint64_t free, uint64_t lo, uint64_t hi,
 			     uint32_t tag, const char *name);
 
-/* Emite recursivamente todas las regiones cuya contención directa es `par`. */
+/* Recursively emits all regions whose direct container is `par`. */
 static void ipc_tree_emit_regions(ramcast_island_t isl,
 				  const ipc_container_t *par, uint32_t par_id,
 				  ramcast_ipc_node_t *nodes,
@@ -388,7 +388,7 @@ static void ipc_tree_emit_regions(ramcast_island_t isl,
 	}
 }
 
-/* Escribe un nodo; devuelve su id o -1 si no queda espacio. */
+/* Writes a node; returns its id or -1 if there is no room. */
 static int ipc_tree_add_node(ramcast_ipc_node_t *nodes, const char *names[],
 			     size_t max, size_t *n, uint32_t id, uint32_t parent,
 			     uint32_t kind, uint64_t used, uint64_t cap,
@@ -448,7 +448,7 @@ static int ipc_send_tree(int fd)
 				  0, isl->name);
 		id++;
 
-		/* Buffers del island + sus regiones (y sub-regiones) + resto. */
+		/* Island buffers + their regions (and sub-regions) + remainder. */
 		ramcast_buffer_t b = Mem_BufferFirst(isl);
 		while (b && n < RC_IPC_TREE_MAXNODES) {
 			uint32_t bid = id;
@@ -467,7 +467,7 @@ static int ipc_send_tree(int fd)
 			ipc_container_t buf_par = { RC_IPC_NODE_BUFFER, b,
 				(uintptr_t)bdata, (uintptr_t)(bdata + bsz) };
 			size_t breg = ipc_region_direct_used(isl, &buf_par);
-			/* Regiones directas del buffer + sub-regiones recursivas. */
+			/* Direct buffer regions + recursive sub-regions. */
 			ipc_tree_emit_regions(isl, &buf_par, bid, nodes, names,
 					      RC_IPC_TREE_MAXNODES, &n, &id);
 
@@ -484,11 +484,11 @@ static int ipc_send_tree(int fd)
 			b = Mem_BufferNext(b);
 		}
 
-		/* Regiones directas del island (+ sub-regiones recursivas). */
+		/* Direct island regions (+ recursive sub-regions). */
 		ipc_tree_emit_regions(isl, &isl_par, isl_id, nodes, names,
 				      RC_IPC_TREE_MAXNODES, &n, &id);
 
-		/* Resto sin nombre del island. */
+		/* Unnamed island remainder. */
 		if (isl_rem > 0 && n < RC_IPC_TREE_MAXNODES) {
 			ipc_tree_add_node(nodes, names, RC_IPC_TREE_MAXNODES,
 					  &n, id, isl_id, RC_IPC_NODE_UNNAMED,
@@ -509,7 +509,7 @@ static int ipc_send_tree(int fd)
 		return 0;
 	}
 
-	/* Serialización en dos fases: nodos y luego blob de strings. */
+	/* Two-phase serialization: nodes first, then the string blob. */
 	memcpy(buf, nodes, n * sizeof(ramcast_ipc_node_t));
 	size_t sptr = n * sizeof(ramcast_ipc_node_t);
 	for (size_t i = 0; i < n; i++) {
@@ -524,7 +524,7 @@ static int ipc_send_tree(int fd)
 		memcpy(buf + sptr, nm, strlen(nm) + 1);
 		sptr += strlen(nm) + 1;
 	}
-	/* Re-copiar nodos (name_off acabados de rellenar). */
+	/* Re-copy nodes (name_off filled in above). */
 	memcpy(buf, nodes, n * sizeof(ramcast_ipc_node_t));
 
 	int rv = ipc_send_msg(fd, RC_IPC_RESP_TREE, 0, buf, sptr);
@@ -534,7 +534,7 @@ static int ipc_send_tree(int fd)
 }
 
 /* ------------------------------------------------------------------ */
-/* Manejo de comandos del host.                                         */
+/* Handling of host commands.                                        */
 /* ------------------------------------------------------------------ */
 static void ipc_handle_command(int fd, const ramcast_ipc_header_t *h,
                                const uint8_t *payload)
@@ -567,7 +567,7 @@ static void ipc_handle_command(int fd, const ramcast_ipc_header_t *h,
 		  ipc_send_msg(fd, RC_IPC_RESP_CHECK, 0, &c, sizeof(c)); }
 		break;
 	case RC_IPC_REQ_LEAK_REPORT:
-		/* Responde con datos tipados; el dump textual sigue en la app. */
+		/* Answer with typed data; the textual dump stays in the app. */
 		Mem_DebugLeakReport();
 		ipc_send_leak_report(fd);
 		break;
@@ -587,7 +587,7 @@ static void ipc_handle_command(int fd, const ramcast_ipc_header_t *h,
 		ipc_send_msg(fd, RC_IPC_RESP_ACK, 0, NULL, 0);
 		break;
 	case RC_IPC_REQ_SNAPSHOT: {
-		/* v0: enviamos ACK; el dump binario completo es trabajo de snapshot. */
+		/* v0: send ACK; the full binary dump is snapshot's work. */
 		ipc_send_msg(fd, RC_IPC_RESP_ACK, 0, NULL, 0);
 		break;
 	}
@@ -601,16 +601,16 @@ static void ipc_handle_command(int fd, const ramcast_ipc_header_t *h,
 	}
 }
 
-/* Procesa los mensajes disponibles de un cliente (fd no-bloqueante).
- * Retorna 1 mientras el cliente siga conectado, 0 cuando se desconecta. */
+/* Processes the messages available from a client (non-blocking fd).
+ * Returns 1 while the client stays connected, 0 when it disconnects. */
 static int ipc_service_client(int fd)
 {
 	for (;;) {
 		ramcast_ipc_header_t h;
 		uint8_t payload[IPC_IO_BUFSZ];
 		int r = ipc_recv_hdr(fd, &h);
-		if (r == 0) return 1;               /* sin más datos por ahora */
-		if (r < 0) return 0;                /* desconectado */
+		if (r == 0) return 1;               /* no more data for now */
+		if (r < 0) return 0;                /* disconnected */
 		if (h.magic != RC_IPC_MAGIC) return 0;
 		if (h.ver != RC_IPC_PROTO_VERSION) return 0;
 		if (h.len > IPC_IO_BUFSZ) return 0;
@@ -622,9 +622,9 @@ static int ipc_service_client(int fd)
 }
 
 /* ------------------------------------------------------------------ */
-/* Empuje de métricas (throttle 20 Hz) y del árbol (throttle 2 Hz).
- * Emitidos cuando están sucios. El stream del árbol envía primero un
- * RESP_NODE_DIRTY (señal "cambió") y luego el RESP_TREE completo. */
+/* Push of metrics (20 Hz throttle) and of the tree (2 Hz throttle).
+ * Emitted when dirty. The tree stream sends first a RESP_NODE_DIRTY
+ * ("changed" signal) and then the full RESP_TREE. */
 static void ipc_push_if_dirty(int fd, int force)
 {
 	if (fd < 0) return;
@@ -642,7 +642,7 @@ static void ipc_push_if_dirty(int fd, int force)
 		if ((now - g_srv.last_tree_ms) >= IPC_TREE_MIN_INTERVAL_MS) {
 			g_srv.last_tree_ms = now;
 			g_srv.tree_dirty = 0;
-			uint32_t changed = 1;   /* señal de cambio; ids son por-muestra */
+			uint32_t changed = 1;   /* change signal; ids are per-sample */
 			ipc_send_msg(fd, RC_IPC_RESP_NODE_DIRTY, 0, &changed,
 			             sizeof(changed));
 			ipc_send_tree(fd);
@@ -651,7 +651,7 @@ static void ipc_push_if_dirty(int fd, int force)
 }
 
 /* ------------------------------------------------------------------ */
-/* Hilo / poll                                                         */
+/* Thread / poll                                                          */
 /* ------------------------------------------------------------------ */
 static void *ipc_thread_main(void *arg)
 {
@@ -671,7 +671,7 @@ static void *ipc_thread_main(void *arg)
 			close(g_srv.client);
 			g_srv.client = -1;
 		}
-		usleep(1000); /* 1 ms de tiempo de espera */
+		usleep(1000); /* 1 ms wait time */
 	}
 	return NULL;
 }
@@ -707,12 +707,12 @@ static int ipc_open_tcp(uint16_t port)
 }
 
 /* ------------------------------------------------------------------ */
-/* API pública (strong overrides de los stubs débiles)                  */
+/* Public API (strong overrides of the weak stubs)               */
 /* ------------------------------------------------------------------ */
 int Mem_DebugServerStartUnix(const char *socket_path)
 {
 	if (!socket_path) return -1;
-	signal(SIGPIPE, SIG_IGN);   /* write() a cliente muerto no debe matar el proceso */
+	signal(SIGPIPE, SIG_IGN);   /* write() to a dead client must not kill the process */
 	pthread_mutex_lock(&g_srv.lock);
 	if (g_srv.listener >= 0) { pthread_mutex_unlock(&g_srv.lock); return 0; }
 	int fd = ipc_open_unix(socket_path);
@@ -729,7 +729,7 @@ int Mem_DebugServerStartUnix(const char *socket_path)
 
 int Mem_DebugServerStartTcp(uint16_t port)
 {
-	signal(SIGPIPE, SIG_IGN);   /* write() a cliente muerto no debe matar el proceso */
+	signal(SIGPIPE, SIG_IGN);   /* write() to a dead client must not kill the process */
 	pthread_mutex_lock(&g_srv.lock);
 	if (g_srv.listener >= 0) { pthread_mutex_unlock(&g_srv.lock); return 0; }
 	int fd = ipc_open_tcp(port);
@@ -756,7 +756,7 @@ void Mem_DebugServerStop(void)
 void Mem_DebugServerPoll(void)
 {
 	if (!g_srv.poll_mode && g_srv.thread_running && g_srv.listener >= 0) {
-		/* El hilo ya atiende; poll no-op. */
+		/* The thread already serves traffic; poll is a no-op. */
 		return;
 	}
 	if (g_srv.client < 0 && g_srv.listener >= 0) {
@@ -775,7 +775,7 @@ void Mem_DebugServerPoll(void)
 	}
 }
 
-/* Notifica un cambio genérico (marcar métricas y árbol sucios). */
+/* Notifies a generic change (mark metrics and tree dirty). */
 void ramcast_debug_ipc_notify(unsigned int category)
 {
 	(void)category;
@@ -783,7 +783,7 @@ void ramcast_debug_ipc_notify(unsigned int category)
 	g_srv.tree_dirty = 1;
 }
 
-/* Empuja un evento tipado al stream (dedupe de eventos: no saturar). */
+/* Pushes a typed event to the stream (event dedupe: do not saturate). */
 void ramcast_debug_ipc_event(unsigned int category, uint64_t ptr,
                              size_t size, int tag, const char *file, int line)
 {
@@ -800,7 +800,7 @@ void ramcast_debug_ipc_event(unsigned int category, uint64_t ptr,
 	ev.tag      = (uint32_t)tag;
 	ev.line     = (uint32_t)line;
 
-	/* blob tail: struct + string file contiguos (sin punteros). */
+	/* blob tail: struct + contiguous file string (no pointers). */
 	size_t namelen = file ? strlen(file) : 0;
 	size_t plen = sizeof(ev) + namelen + 1;
 	uint8_t buf[sizeof(ev) + 128];

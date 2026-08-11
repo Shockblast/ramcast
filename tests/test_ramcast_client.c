@@ -1,12 +1,12 @@
 /*
- * test_ramcast_client.c - App mínima instrumentada para probar el monitor
- * remoto IPC (RAMView). Linkear con el debug companion (weak/strong).
+ * test_ramcast_client.c - Minimal instrumented app to test the remote IPC
+ * monitor (RAMView). Link against the debug companion (weak/strong).
  *
- * Uso: test_ramcast_client [socket_path]
- *   - socket_path: ruta del socket af_unix (default /tmp/ramcast_test.sock)
- *   - Inicializa ramcast + debug companion, arranca el servidor IPC y
- *     genera carga controlada (allocs, una fuga, y tráfico de eventos)
- *     mientras atiende conexiones.
+ * Usage: test_ramcast_client [socket_path]
+ *   - socket_path: af_unix socket path (default /tmp/ramcast_test.sock)
+ *   - Initializes ramcast + debug companion, starts the IPC server and
+ *     generates controlled load (allocs, a leak, and event traffic) while
+ *     serving connections.
  */
 
 #include <stdio.h>
@@ -38,7 +38,7 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	/* Carga: allocs variados + fuga intencional. */
+	/* Load: varied allocs + intentional leak. */
 	printf("[client] generating memory load...\n");
 	{
 		ramcast_island_t isl = Mem_CreateIsland("test", 1024 * 64, RC_TAG_SYSTEM, RAMCAST_ISL_TRANSIENT);
@@ -49,7 +49,7 @@ int main(int argc, char **argv)
 			(void)a; (void)b; (void)fr;
 			Mem_Free(a);
 			if (fr) {
-				/* Regiones con nombre (y una anidada) en el buffer. */
+				/* Named regions (and a nested one) inside the buffer. */
 				ramcast_region_t sub = Mem_RegionCreate(isl, "subpart",
 					Mem_BufferData(fr), 2048, RC_TAG_SYSTEM);
 				if (sub) {
@@ -62,18 +62,18 @@ int main(int argc, char **argv)
 				}
 			}
 		}
-		/* Fuga no liberada a propósito (para el leak report). */
+		/* Deliberately unfreed leak (for the leak report). */
 		leaked_ptr = Mem_AllocTagged(128, RC_TAG_ENTITIES);
 	}
 
-	/* Servir hasta que nos maten. El servidor corre en su propio hilo. */
+	/* Serve until killed. The server runs on its own thread. */
 	printf("[client] serving IPC. pid=%d\n", (int)getpid());
 	printf("[client] connect with RAMView or: socat - UNIX-CONNECT:%s\n", path);
 	fflush(stdout);
 
 	for (;;) {
 		sleep(1);
-		/* Mantener algo de tráfico de eventos. */
+		/* Keep some event traffic flowing. */
 		void *t = Mem_AllocTagged(32, RC_TAG_NONE);
 		if (t) Mem_Free(t);
 	}

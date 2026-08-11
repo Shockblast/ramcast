@@ -1,15 +1,15 @@
 /*
- * ramview_gui.cpp - Monitor remoto de memoria RAMView (Desktop UI).
+ * ramview_gui.cpp - RAMView remote memory monitor (Desktop UI).
  *
- * GUI de Dear ImGui (backend SDL2 + OpenGL3) que se conecta al servidor IPC
- * del debug companion y muestra en tiempo real las métricas de una app
- * instrumentada, con controles para CHECK, LEAK_REPORT y SET_DBG_LEVEL.
+ * Dear ImGui GUI (SDL2 + OpenGL3 backend) that connects to the IPC server
+ * of the debug companion and shows, in real time, the metrics of an
+ * instrumented app, with controls for CHECK, LEAK_REPORT and SET_DBG_LEVEL.
  *
- * Dependencias (host, no contenedor KOS):
+ * Dependencies (host, not KOS container):
  *   - SDL2 dev:  sudo apt install libsdl2-dev
- *   - OpenGL/GL headers del sistema
+ *   - System OpenGL/GL headers
  *
- * Uso: ramview_gui [socket_path]
+ * Usage: ramview_gui [socket_path]
  */
 
 #include <cstdio>
@@ -41,7 +41,7 @@ static bool rv_poll(Stats &s)
 {
 	if (g_fd < 0) return false;
 
-	/* PING a menos que ya tengamos handshake */
+	/* PING unless we already have the handshake */
 	if (!s.has_pong) {
 		uint8_t buf[256];
 		if (rv_send(g_fd, RC_IPC_REQ_PING, NULL, 0) != 0) return false;
@@ -53,7 +53,7 @@ static bool rv_poll(Stats &s)
 		return true;
 	}
 
-	/* Métricas */
+	/* Metrics */
 	uint8_t buf[1024];
 	if (rv_send(g_fd, RC_IPC_REQ_GET_METRICS, NULL, 0) != 0) return false;
 	int r = rv_recv_type_nb(g_fd, RC_IPC_RESP_METRICS, buf, sizeof(buf), 50);
@@ -101,7 +101,7 @@ static void draw_overview(Stats &s)
 	ImGui::End();
 }
 
-/* --- Estado de leaks capturado desde la GUI --- */
+/* --- Leak state captured from the GUI --- */
 #define RV_LEAKS_CAP 64
 struct LeaksState {
 	ramcast_ipc_leak_t items[RV_LEAKS_CAP];
@@ -171,7 +171,7 @@ static void draw_leaks(void)
 	ImGui::End();
 }
 
-/* --- Panel MemTree: árbol jerárquico de memoria (Fase 2) --- */
+/* --- MemTree panel: hierarchical named-memory tree (Phase 2) --- */
 #define RV_TREE_CAP 256
 struct TreeState {
 	ramcast_ipc_node_t nodes[RV_TREE_CAP];
@@ -184,7 +184,7 @@ struct TreeState {
 };
 static TreeState g_tree = { .auto_refresh = true };
 
-/* --- Pico (peak) de uso por nodo, rastreado en la GUI. --- */
+/* --- Per-node usage peak (tracked in the GUI) --- */
 struct PeakSlot {
 	uint64_t lo, hi, cap;   /* identidad del nodo (rango + capacidad) */
 	uint64_t peak;          /* máximo `used` visto en esta sesión */
@@ -193,7 +193,7 @@ struct PeakSlot {
 static PeakSlot g_peak[RV_PEAK_CAP];
 static int      g_peak_count = 0;
 
-/* actualiza el pico para un nodo y devuelve su valor. */
+/* update the peak for a node and return its value. */
 static uint64_t tree_peak_for(const ramcast_ipc_node_t *nd)
 {
 	uint64_t m = nd->used;
@@ -220,7 +220,7 @@ static void tree_peak_reset(void)
 	g_peak_count = 0;
 }
 
-/* cache del pico para el snapshot actual (evita re-scan en cada fila). */
+/* peak cache for the current snapshot (avoids re-scan per row). */
 static uint64_t g_tree_peak_cache[RV_TREE_CAP];
 
 static void rv_fetch_tree(void)
@@ -259,7 +259,7 @@ static void rv_fetch_tree(void)
 		g_tree_peak_cache[i] = tree_peak_for(&g_tree.nodes[i]);
 }
 
-/* Tamaño legible (B/KB/MB). */
+/* Readable size (B/KB/MB). */
 static const char *fmt_size(uint64_t b)
 {
 	static char s[24];
@@ -272,7 +272,7 @@ static const char *fmt_size(uint64_t b)
 	return s;
 }
 
-/* Color por kind: isl=verde, buf=cian, region=amarillo, resto=gris. */
+/* Color per kind: isl=green, buf=cyan, region=yellow, rest=gray. */
 static ImVec4 tree_kind_color(int kind)
 {
 	if (kind == RC_IPC_NODE_ISLAND) return ImVec4(0.4f, 0.9f, 0.5f, 1);
@@ -281,7 +281,7 @@ static ImVec4 tree_kind_color(int kind)
 	return ImVec4(0.6f, 0.6f, 0.6f, 1);   /* resto */
 }
 
-/* Texto alineado a la derecha dentro de la celda de columna actual. */
+/* Text right-aligned within the current column cell. */
 static void tree_right_text(const char *txt)
 {
 	float w = ImGui::CalcTextSize(txt).x;
@@ -290,7 +290,7 @@ static void tree_right_text(const char *txt)
 	ImGui::TextUnformatted(txt);
 }
 
-/* Rellena las columnas used/cap/free/%/barra de la fila actual. */
+/* Fill the used/cap/free/%/bar columns of the current row. */
 static void tree_row_metrics(const ramcast_ipc_node_t *nd, uint64_t peak,
                              const ImVec4 &col)
 {
@@ -314,14 +314,14 @@ static void tree_row_metrics(const ramcast_ipc_node_t *nd, uint64_t peak,
 	ImGui::PopStyleColor();
 }
 
-/* Render recursivo de un nodo y sus hijos (una fila por nodo en la tabla). */
+/* Recursive render of a node and its children (one row per node). */
 static void tree_render_node(int id, bool show_zero)
 {
 	if (id >= g_tree.count)
 		return;
 	ramcast_ipc_node_t *nd = &g_tree.nodes[id];
 
-	/* Ocultar nodos vacíos salvo que show_zero esté activo (presentación). */
+	/* Hide empty nodes unless show_zero is on (presentation). */
 	if (!show_zero && nd->used == 0 && nd->cap == 0 &&
 	    nd->kind != RC_IPC_NODE_ISLAND)
 		return;
@@ -446,7 +446,7 @@ int main(int argc, char **argv)
 {
 	const char *sock = (argc > 1) ? argv[1] : "/tmp/ramcast_test.sock";
 
-	/* Si el server cierra el socket (app termina), no matar la GUI. */
+	/* If the server closes the socket (app exits), do not kill the GUI. */
 	signal(SIGPIPE, SIG_IGN);
 
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
@@ -500,7 +500,7 @@ int main(int argc, char **argv)
 
 		if (g_connected) {
 			if (auto_refresh && !rv_poll(s)) {
-				/* El server se desconectó (app crasheó/terminó). */
+				/* The server disconnected (app crashed/exited). */
 				if (g_fd >= 0) { close(g_fd); g_fd = -1; }
 				g_connected = false;
 				rv_rgot = rv_rpos = 0;
@@ -511,7 +511,7 @@ int main(int argc, char **argv)
 				s_last_try = now;
 			}
 		} else if (now - s_last_try >= 1000) {
-			/* Reconexión automática (1 Hz) mientras el server esté caído. */
+			/* Auto-reconnect (1 Hz) while the server is down. */
 			s_last_try = now;
 			int fd = rv_connect(sock);
 			if (fd >= 0) {

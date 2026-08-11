@@ -1,11 +1,11 @@
 /*
- * test_ipc.c - Test de integración del servidor IPC del debug companion.
+ * test_ipc.c - Integration test of the debug companion IPC server.
  *
- * Valida el protocolo end-to-end sin necesidad de procesos externos: arranca
- * el servidor af_unix en el mismo proceso, se conecta como cliente y verifica
- * PING->PONG, GET_METRICS->METRICS, CHECK->RESP_CHECK y SET_DBG_LEVEL->ACK.
+ * Validates the protocol end-to-end without external processes: starts the
+ * af_unix server in the same process, connects as a client and checks
+ * PING->PONG, GET_METRICS->METRICS, CHECK->RESP_CHECK and SET_DBG_LEVEL->ACK.
  *
- * Exit 0 = pass. Cualquier assert/exit distinto = fail.
+ * Exit 0 = pass. Any other assert/exit = fail.
  */
 
 #include <stdio.h>
@@ -54,7 +54,7 @@ static void send_request(int fd, uint8_t type, const void *payload, size_t plen)
 	if (plen) assert(write(fd, payload, plen) == (ssize_t)plen);
 }
 
-/* Lee un mensaje; itera hasta que aparezca el tipo deseado. */
+/* Reads a message; iterates until the desired type appears. */
 static int recv_message(int fd, uint8_t *type, void *payload, size_t max)
 {
 	for (int tries = 0; tries < 200; tries++) {
@@ -95,21 +95,21 @@ int main(void)
 
 	assert(Mem_DebugServerStartUnix(TEST_SOCK) == 0);
 
-	/* Generar carga: una fuga intencional (buffer de island, no liberado)
-	 * que el tracker sí registra de forma fiable sin tocar el managed heap. */
+	/* Generate load: an intentional leak (island buffer, unfreed) that the
+	 * tracker records reliably without touching the managed heap. */
 	ramcast_island_t isl = Mem_CreateIsland("test", RAMCAST_KB(16),
 	                                        RC_TAG_SYSTEM, RAMCAST_ISL_TRANSIENT);
 	assert(isl != NULL);
 	ramcast_buffer_t leak = Mem_BufferCreate(isl, "leakbuf", 4096, RC_TAG_SYSTEM);
 	assert(leak != NULL);
-	/* Región con nombre dentro del buffer (sub-buffer, Fase 2). */
+	/* Named region inside the buffer (sub-buffer, Phase 2). */
 	ramcast_region_t reg = Mem_RegionCreate(isl, "subpart",
 	                                        Mem_BufferData(leak), 2048,
 	                                        RC_TAG_SYSTEM);
 	assert(reg != NULL);
 	assert(Mem_RegionCommit(Mem_BufferData(leak), 2048) == reg);
 	assert(Mem_RegionUsed(reg) == 2048);
-	/* Región anidada dentro de "subpart" (contención región->región). */
+	/* Nested region inside "subpart" (region->region containment). */
 	ramcast_region_t leaf = Mem_RegionCreate(isl, "leafpart",
 	                       (uint8_t *)Mem_BufferData(leak) + 256, 512,
 	                       RC_TAG_SYSTEM);
@@ -154,26 +154,26 @@ int main(void)
 	n = recv_message(fd, &type, buf, sizeof(buf));
 	assert(type == RC_IPC_RESP_ACK);
 
-	/* LEAK_REPORT -> RESP_LEAK (1 fuga intencional creada arriba) */
+	/* LEAK_REPORT -> RESP_LEAK (1 intentional leak created above) */
 	send_request(fd, RC_IPC_REQ_LEAK_REPORT, NULL, 0);
 	{
 		uint8_t lbr[RC_IPC_LEAK_MAX * sizeof(ramcast_ipc_leak_t)
 		            + RC_IPC_LEAK_STRPOOL];
 		n = recv_message(fd, &type, lbr, sizeof(lbr));
 		assert(type == RC_IPC_RESP_LEAK);
-		assert(n >= (int)sizeof(ramcast_ipc_leak_t)); /* al menos 1 leak */
+		assert(n >= (int)sizeof(ramcast_ipc_leak_t)); /* at least 1 leak */
 	}
 
-	/* GET_TREE -> RESP_TREE: jerarquía + conservación + región. */
+	/* GET_TREE -> RESP_TREE: hierarchy + conservation + region. */
 	send_request(fd, RC_IPC_REQ_GET_TREE, NULL, 0);
 	{
 		uint8_t tbuf[RC_IPC_TREE_MAXNODES * sizeof(ramcast_ipc_node_t)
 		             + RC_IPC_TREE_STRPOOL];
 		n = recv_message(fd, &type, tbuf, sizeof(tbuf));
 		assert(type == RC_IPC_RESP_TREE);
-		assert(n >= (int)sizeof(ramcast_ipc_node_t)); /* al menos 1 nodo */
+		assert(n >= (int)sizeof(ramcast_ipc_node_t)); /* at least 1 node */
 
-		/* Determinar nº real de nodos (ids secuenciales 0..k-1). */
+		/* Determine the real node count (sequential ids 0..k-1). */
 		int nodes = 0;
 		while (nodes < RC_IPC_TREE_MAXNODES &&
 		       (nodes + 1) * (int)sizeof(ramcast_ipc_node_t) <= n) {
@@ -183,7 +183,7 @@ int main(void)
 				break;
 			nodes++;
 		}
-		assert(nodes >= 2);   /* island + buffer (+ región + resto) */
+		assert(nodes >= 2);   /* island + buffer (+ region + remainder) */
 
 		ramcast_ipc_node_t island, buffer, region;
 		int has_island = 0, has_buffer = 0, has_region = 0, has_nested = 0;
@@ -209,13 +209,13 @@ int main(void)
 				assert(nd.used == 2048);
 			} else if (has_region && nd.parent_id == region_id &&
 				   nd.kind == RC_IPC_NODE_REGION) {
-				assert(nd.used == 512);   /* región anidada */
+				assert(nd.used == 512);   /* nested region */
 				has_nested = 1;
 			}
 		}
 		assert(has_island && has_buffer && has_region && has_nested);
 
-		/* Conservación: Σ(used de hijos directos del island) == island.used. */
+		/* Conservation: sum(used of direct children of the island) == island.used. */
 		uint64_t child_sum = 0;
 		for (int i = 0; i < nodes; i++) {
 			ramcast_ipc_node_t nd;

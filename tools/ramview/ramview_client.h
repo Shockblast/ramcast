@@ -1,8 +1,8 @@
 #ifndef RAMVIEW_CLIENT_H
 #define RAMVIEW_CLIENT_H
 /*
- * ramview_client.h - Cliente del protocolo IPC de RAMView (compartido por el
- * CLI y la GUI). Conecta a una app instrumentada con el debug companion.
+ * ramview_client.h - RAMView IPC protocol client (shared by the CLI and the
+ * GUI). Connects to an app instrumented with the debug companion.
  */
 
 #include <stdio.h>
@@ -17,7 +17,7 @@
 
 #include "ramcast/internal/ipc_proto.h"
 
-/* --- Conexión --- */
+/* --- Connection --- */
 static inline int rv_connect(const char *path)
 {
 	int fd = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -33,7 +33,7 @@ static inline int rv_connect(const char *path)
 	return fd;
 }
 
-/* --- Envío de request --- */
+/* --- Sending a request --- */
 static inline int rv_send(int fd, uint8_t type, const void *payload, size_t plen)
 {
 	uint8_t hdr[RC_IPC_HEADER_SIZE];
@@ -50,7 +50,7 @@ static inline int rv_send(int fd, uint8_t type, const void *payload, size_t plen
 	return 0;
 }
 
-/* --- Recepción: lee hasta obtener el `want` deseado. Retorna len o -1. --- */
+/* --- Receive: reads until it gets the desired `want`. Returns len or -1. --- */
 static inline int rv_recv_type(int fd, uint8_t want, void *payload, size_t max)
 {
 	for (int tries = 0; tries < 1000; tries++) {
@@ -81,12 +81,13 @@ static inline int rv_recv_type(int fd, uint8_t want, void *payload, size_t max)
 	return -1;
 }
 
-/* --- Recepción no-bloqueante para la GUI (procesa mensajes partidos).
- * El fd debe estar en O_NONBLOCK. Acumula bytes en un buffer persistente
- * hasta completar un mensaje de tipo `want`, sin bloquear nunca el render
- * loop de la GUI. Retorna: len (>0) = mensaje recibido y copiado a payload;
- * 0 = aún sin mensaje completo / sin datos; -1 = error o desconexión.
- * Los mensajes completos de otros tipos se descartan avanzando el buffer. --- */
+/* --- Non-blocking receive for the GUI (handles split messages).
+ * The fd must be in O_NONBLOCK. Accumulates bytes in a persistent buffer
+ * until a full message of type `want` is assembled, without ever blocking
+ * the GUI render loop. Returns: len (>0) = message received and copied to
+ * payload; 0 = no complete message / no data yet; -1 = error or disconnect.
+ * Fully received messages of other types are discarded by advancing the
+ * buffer. --- */
 #define RV_RECV_BUF 65536
 static uint8_t rv_rbuf[RV_RECV_BUF];
 static size_t   rv_rgot = 0, rv_rpos = 0;
@@ -95,15 +96,15 @@ static inline int rv_recv_type_nb(int fd, uint8_t want, void *payload,
                                   size_t max, int timeout_ms)
 {
 	for (;;) {
-		/* Compactar si el buffer está lleno con datos ya consumidos al
-		 * inicio (evita quedarse sin espacio para seguir acumulando). */
+		/* Compact if the buffer is full with already-consumed data at the
+		 * start (avoids running out of room to keep accumulating). */
 		if (rv_rgot == sizeof(rv_rbuf) && rv_rpos > 0) {
 			size_t left = rv_rgot - rv_rpos;
 			memmove(rv_rbuf, rv_rbuf + rv_rpos, left);
 			rv_rgot = left;
 			rv_rpos = 0;
 		}
-		/* Consumir todo lo disponible ahora (read no-bloqueante). */
+		/* Consume everything available now (non-blocking read). */
 		for (;;) {
 			ssize_t r = read(fd, rv_rbuf + rv_rgot,
 			                 sizeof(rv_rbuf) - rv_rgot);
@@ -116,7 +117,7 @@ static inline int rv_recv_type_nb(int fd, uint8_t want, void *payload,
 		}
 
 		if (rv_rgot == rv_rpos) {
-			/* Sin datos pendientes: esperar (con timeout) datos nuevos. */
+			/* No pending data: wait (with timeout) for new data. */
 			rv_rgot = rv_rpos = 0;
 			struct pollfd p = { fd, POLLIN, 0 };
 			int pr = poll(&p, 1, timeout_ms);
@@ -125,7 +126,7 @@ static inline int rv_recv_type_nb(int fd, uint8_t want, void *payload,
 			continue;                          /* vuelve a leer */
 		}
 
-		/* ¿Hay un header/tamaño completo? */
+		/* Is there a complete header/size? */
 		if (rv_rgot - rv_rpos < RC_IPC_HEADER_SIZE)
 			return 0;                          /* esperando el resto del header */
 
@@ -141,7 +142,7 @@ static inline int rv_recv_type_nb(int fd, uint8_t want, void *payload,
 			return -1;
 		if (len > max) return -1;
 
-		/* ¿Está el mensaje completo en el buffer? */
+		/* Is the full message present in the buffer? */
 		size_t msglen = RC_IPC_HEADER_SIZE + len;
 		if (rv_rgot - rv_rpos < msglen)
 			return 0;                          /* esperando el resto del payload */
@@ -154,7 +155,7 @@ static inline int rv_recv_type_nb(int fd, uint8_t want, void *payload,
 		}
 		rv_rpos += msglen;                     /* descarta este mensaje */
 		if (out > 0) return out;               /* era el que buscábamos */
-		/* Era otro tipo: seguir recorriendo el buffer. */
+		/* It was another type: keep scanning the buffer. */
 	}
 }
 
