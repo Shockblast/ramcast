@@ -62,6 +62,7 @@ typedef struct {
 int        poll_mode;      /* 1 = user calls Mem_DebugServerPoll */
 	unsigned   subscribed;     /* client asked for SUBSCRIBE */
 	pthread_mutex_t lock;
+	pthread_mutex_t send_lock; /* serializes all writes to the client fd */
 
 	/* Throttle */
 	uint32_t    dirty;          /* counter of "there are changes to report" */
@@ -97,14 +98,16 @@ static int ipc_send_msg(int fd, uint8_t type, uint16_t flags,
 	{ uint8_t  t   = type;                 memcpy(hdr + 12, &t, 1); }
 	{ uint32_t s   = g_srv.seq_msg++;      memcpy(hdr + 13, &s, 4); }
 
-	/* MSG_NOSIGNAL: never raise SIGPIPE by writing to a dead client,
-	   regardless of the process signal disposition. The write() fails
-	   (EPIPE) and the caller decides; it does not kill the game. */
-	if (send(fd, hdr, RC_IPC_HEADER_SIZE, MSG_NOSIGNAL) != RC_IPC_HEADER_SIZE)
-		return -1;
-	if (plen && send(fd, payload, plen, MSG_NOSIGNAL) != (ssize_t)plen)
-		return -1;
-	return 0;
+	/* Serialize header+payload as one unit so concurrent senders (the
+	   game alloc/free event path vs. the IPC service thread) cannot
+	   interleave frames and corrupt the stream the GUI parses. */
+	pthread_mutex_lock(&g_srv.send_lock);
+	int ok = (send(fd, hdr, RC_IPC_HEADER_SIZE, MSG_NOSIGNAL)
+	             == RC_IPC_HEADER_SIZE);
+	if (ok && plen)
+		ok = (send(fd, payload, plen, MSG_NOSIGNAL) == (ssize_t)plen);
+	pthread_mutex_unlock(&g_srv.send_lock);
+	return ok ? 0 : -1;
 }
 
 /* Reads a full header. Returns:
@@ -527,8 +530,13 @@ static int ipc_send_tree(int fd)
 	/* Re-copy nodes (name_off filled in above). */
 	memcpy(buf, nodes, n * sizeof(ramcast_ipc_node_t));
 
-	int rv = ipc_send_msg(fd, RC_IPC_RESP_TREE, 0, buf, sptr);
+	/* Release the heap lock before the (potentially slow) send, so the
+	   real-time game loop can keep allocating while we stream the tree
+	   instead of freezing on every dirty snapshot. The snapshot (buf) is
+	   fully self-contained; no managed heap pointers are used beyond here. */
 	pthread_mutex_unlock(&managed_mutex);
+
+	int rv = ipc_send_msg(fd, RC_IPC_RESP_TREE, 0, buf, sptr);
 	free(buf);
 	return rv;
 }
@@ -713,6 +721,7 @@ int Mem_DebugServerStartUnix(const char *socket_path)
 {
 	if (!socket_path) return -1;
 	signal(SIGPIPE, SIG_IGN);   /* write() to a dead client must not kill the process */
+	pthread_mutex_init(&g_srv.send_lock, NULL);
 	pthread_mutex_lock(&g_srv.lock);
 	if (g_srv.listener >= 0) { pthread_mutex_unlock(&g_srv.lock); return 0; }
 	int fd = ipc_open_unix(socket_path);
@@ -730,6 +739,7 @@ int Mem_DebugServerStartUnix(const char *socket_path)
 int Mem_DebugServerStartTcp(uint16_t port)
 {
 	signal(SIGPIPE, SIG_IGN);   /* write() to a dead client must not kill the process */
+	pthread_mutex_init(&g_srv.send_lock, NULL);
 	pthread_mutex_lock(&g_srv.lock);
 	if (g_srv.listener >= 0) { pthread_mutex_unlock(&g_srv.lock); return 0; }
 	int fd = ipc_open_tcp(port);
