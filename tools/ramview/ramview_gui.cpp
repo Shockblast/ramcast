@@ -31,36 +31,52 @@
 static int  g_fd        = -1;
 static bool g_connected = false;
 
+static rv_mailbox_t g_mb;
+
 struct Stats {
 	ramcast_ipc_pong_t    pong;
 	ramcast_ipc_metrics_t met;
 	bool has_pong, has_met;
 };
 
-static bool rv_poll(Stats &s)
+/* Consume a complete response slot, if present, into `dst`.
+ * Returns true when a new value was applied. */
+static bool rv_take(rv_slot_t *slot, void *dst, size_t sz)
+{
+	if (!slot->valid) return false;
+	memcpy(dst, slot->data, sz);
+	slot->valid = 0;
+	return true;
+}
+
+/* Called every frame: drains the socket non-blocking, routes each complete
+ * response into its mailbox slot and applies the ones the GUI wants, then
+ * issues any periodic request. Returns false only on disconnect. */
+static bool rv_poll(Stats &s, bool do_metrics)
 {
 	if (g_fd < 0) return false;
+	int dr = rv_drain(g_fd, &g_mb);
+	if (dr < 0) return false;             /* disconnect */
 
-	/* PING unless we already have the handshake */
+	/* Handshake first: keep asking for PONG until it arrives. */
 	if (!s.has_pong) {
-		uint8_t buf[256];
-		if (rv_send(g_fd, RC_IPC_REQ_PING, NULL, 0) != 0) return false;
-		int r = rv_recv_type_nb(g_fd, RC_IPC_RESP_PONG, buf, sizeof(buf), 50);
-		if (r < 0) return false;          /* desconectado */
-		if (r == 0) return true;          /* aún sin datos; reintentar luego */
-		memcpy(&s.pong, buf, sizeof(s.pong));
-		s.has_pong = true;
-		return true;
+		if (g_mb.pong.valid) {
+			if (rv_take(&g_mb.pong, &s.pong, sizeof(s.pong)))
+				s.has_pong = true;
+		} else {
+			int r = rv_send(g_fd, RC_IPC_REQ_PING, NULL, 0);
+			if (r < 0) return false;          /* real disconnect */
+		}
 	}
 
-	/* Metrics */
-	uint8_t buf[1024];
-	if (rv_send(g_fd, RC_IPC_REQ_GET_METRICS, NULL, 0) != 0) return false;
-	int r = rv_recv_type_nb(g_fd, RC_IPC_RESP_METRICS, buf, sizeof(buf), 50);
-	if (r < 0) return false;              /* desconectado */
-	if (r == 0) return true;              /* aún sin datos; no actualizar aún */
-	memcpy(&s.met, buf, sizeof(s.met));
-	s.has_met = true;
+	/* Metrics stream; skipped when the user disabled auto refresh. */
+	if (s.has_pong && do_metrics) {
+		if (g_mb.metrics.valid)
+			if (rv_take(&g_mb.metrics, &s.met, sizeof(s.met)))
+				s.has_met = true;
+		int r = rv_send(g_fd, RC_IPC_REQ_GET_METRICS, NULL, 0);
+		if (r < 0) return false;              /* real disconnect */
+	}
 	return true;
 }
 
@@ -113,41 +129,53 @@ static LeaksState g_leaks;
 
 static void rv_fetch_leaks(void)
 {
-	g_leaks.count = 0;
 	g_leaks.requested = true;
 	if (g_fd < 0) return;
 
-	uint8_t buf[RC_IPC_LEAK_MAX * sizeof(ramcast_ipc_leak_t)
-	            + RC_IPC_LEAK_STRPOOL];
-	if (rv_send(g_fd, RC_IPC_REQ_LEAK_REPORT, NULL, 0) != 0) return;
-	int ln = rv_recv_type_nb(g_fd, RC_IPC_RESP_LEAK, buf, sizeof(buf), 200);
-	if (ln < 0) return;
+	/* Send the request now; the reply is routed by the mailbox in the next
+	 * rv_poll and parsed there (rv_take_leaks). */
+	if (rv_send(g_fd, RC_IPC_REQ_LEAK_REPORT, NULL, 0) < 0)
+		g_leaks.requested = false;
+}
+
+/* Parse a RESP_LEAK payload into the leak state (if the slot has one
+ * waiting). Returns true when new data was applied. */
+static bool rv_take_leaks(void)
+{
+	rv_slot_t *slot = &g_mb.leak;
+	if (!slot->valid) return false;
+	const int ln = (int)slot->len;
+	const uint8_t *buf = slot->data;
 
 	size_t str_off = RC_IPC_LEAK_MAX * sizeof(ramcast_ipc_leak_t);
-	int n = (ln > (int)str_off)
-		? RV_LEAKS_CAP
-		: ln / (int)sizeof(ramcast_ipc_leak_t);
-	if (n > RV_LEAKS_CAP) n = RV_LEAKS_CAP;
-	for (int i = 0; i < n; i++) {
+	int cap = (ln > (int)str_off) ? RV_LEAKS_CAP : ln / (int)sizeof(ramcast_ipc_leak_t);
+	if (cap > RV_LEAKS_CAP) cap = RV_LEAKS_CAP;
+	g_leaks.count = 0;
+	for (int i = 0; i < cap; i++) {
 		memcpy(&g_leaks.items[i], buf + i * sizeof(ramcast_ipc_leak_t),
 		       sizeof(ramcast_ipc_leak_t));
-		uint32_t off = g_leaks.items[i].file_off;;
-		if (off && off < (uint32_t)ln && off < sizeof(buf))
+		uint32_t off = g_leaks.items[i].file_off;
+		if (off && off < (uint32_t)ln && off < (uint32_t)RV_SLOT_MAX)
 			snprintf(g_leaks.file[i], sizeof(g_leaks.file[i]), "%s",
 			         (const char *)(buf + off));
 		else
 			g_leaks.file[i][0] = '\0';
 		g_leaks.count = i + 1;
 	}
+	slot->valid = 0;
+	return true;
 }
 
 static void draw_leaks(void)
 {
 	ImGui::Begin("Leaks");
-	if (ImGui::Button("Request leak report"))
+	if (ImGui::Button("Request leak report")) {
+		g_leaks.count = 0;
 		rv_fetch_leaks();
+	}
+	rv_take_leaks();
 	ImGui::SameLine();
-	ImGui::TextUnformatted(g_leaks.count ? "(fetched)" : "(empty)");
+	ImGui::TextUnformatted(g_leaks.requested ? (g_leaks.count ? "(fetched)" : "(waiting...)") : "(idle)");
 	ImGui::Separator();
 	if (g_leaks.count) {
 		if (ImGui::BeginTable("leaks", 4)) {
@@ -225,16 +253,20 @@ static uint64_t g_tree_peak_cache[RV_TREE_CAP];
 
 static void rv_fetch_tree(void)
 {
-	g_tree.count = 0;
-	g_tree.fetched = false;
 	if (g_fd < 0) return;
+	/* Send the request now; the reply is routed by the mailbox in the next
+	 * rv_poll and parsed there (rv_take_tree). Never blocks the render loop. */
+	rv_send(g_fd, RC_IPC_REQ_GET_TREE, NULL, 0);
+}
 
-	uint8_t buf[RC_IPC_TREE_MAXNODES * sizeof(ramcast_ipc_node_t)
-	            + RC_IPC_TREE_STRPOOL];
-	if (rv_send(g_fd, RC_IPC_REQ_GET_TREE, NULL, 0) != 0) return;
-	int ln = rv_recv_type_nb(g_fd, RC_IPC_RESP_TREE, buf, sizeof(buf), 50);
-	if (ln < 0) return;      /* desconectado */
-	if (ln == 0) return;     /* aún sin datos; el auto-refresh reintenta */
+/* Parse a RESP_TREE payload into the tree state (if the slot has one
+ * waiting). Returns true when new data was applied. */
+static bool rv_take_tree(void)
+{
+	rv_slot_t *slot = &g_mb.tree;
+	if (!slot->valid) return false;
+	const int ln = (int)slot->len;
+	const uint8_t *buf = slot->data;
 	g_tree.fetched = true;
 
 	int n = 0;
@@ -247,7 +279,7 @@ static void rv_fetch_tree(void)
 			break;
 		g_tree.nodes[i] = nd;
 		uint32_t off = nd.name_off;
-		if (off && off < (uint32_t)ln && off < sizeof(buf))
+		if (off && off < (uint32_t)ln && off < (uint32_t)RV_SLOT_MAX)
 			snprintf(g_tree.name[i], sizeof(g_tree.name[i]), "%s",
 			         (const char *)(buf + off));
 		else
@@ -257,6 +289,8 @@ static void rv_fetch_tree(void)
 	g_tree.count = n;
 	for (int i = 0; i < n; i++)
 		g_tree_peak_cache[i] = tree_peak_for(&g_tree.nodes[i]);
+	slot->valid = 0;
+	return true;
 }
 
 /* Readable size (B/KB/MB). */
@@ -373,6 +407,7 @@ static void draw_tree(void)
 	ImGui::SameLine();
 	if (ImGui::Button("Request memory tree"))
 		rv_fetch_tree();
+	rv_take_tree();
 	ImGui::SameLine();
 	ImGui::Checkbox("show 0-size memory", &g_tree.show_zero);
 	ImGui::SameLine();
@@ -409,19 +444,18 @@ static void draw_control(Stats &s)
 {
 	ImGui::Begin("Control");
 	if (ImGui::Button("Refresh metrics")) {
-		if (g_fd >= 0) { s.has_met = false; rv_poll(s); }
+		if (g_fd >= 0) { s.has_met = false; s.has_pong = false; }
 	}
 	ImGui::SameLine();
 	if (ImGui::Button("Mem_DebugCheck")) {
-		uint8_t buf[256];
-		if (g_fd >= 0) {
+		if (g_fd >= 0)
 			rv_send(g_fd, RC_IPC_REQ_CHECK, NULL, 0);
-			int n = rv_recv_type_nb(g_fd, RC_IPC_RESP_CHECK, buf, sizeof(buf), 200);
-			if (n >= 0) {
-				ramcast_ipc_check_t c; memcpy(&c, buf, sizeof(c));
-				ImGui::OpenPopup(c.status ? "Check: CORRUPTION" : "Check: OK");
-			}
-		}
+	}
+	if (g_mb.check.valid) {
+		ramcast_ipc_check_t c;
+		memcpy(&c, g_mb.check.data, sizeof(c));
+		g_mb.check.valid = 0;
+		ImGui::OpenPopup(c.status ? "Check: CORRUPTION" : "Check: OK");
 	}
 	if (ImGui::BeginPopup("Check: OK")) { ImGui::Text("Integrity check passed."); ImGui::EndPopup(); }
 	if (ImGui::BeginPopup("Check: CORRUPTION")) { ImGui::Text("Corruption detected!"); ImGui::EndPopup(); }
@@ -435,9 +469,7 @@ static void draw_control(Stats &s)
 		ramcast_ipc_set_dbglevel_t l;
 		l.dbg_flags = (uint32_t)(s.has_pong ? s.pong.dbg_flags : 0);
 		l.log_level = level;
-		uint8_t buf[16];
 		rv_send(g_fd, RC_IPC_REQ_SET_DBG_LEVEL, &l, sizeof(l));
-		rv_recv_type_nb(g_fd, RC_IPC_RESP_ACK, buf, sizeof(buf), 200);
 	}
 	ImGui::End();
 }
@@ -480,7 +512,7 @@ int main(int argc, char **argv)
 	}
 	g_connected = (g_fd >= 0);
 	Stats s; memset(&s, 0, sizeof(s));
-	if (g_connected) rv_poll(s);
+	if (g_connected) rv_poll(s, true);
 
 	bool running = true;
 	while (running) {
@@ -499,14 +531,14 @@ int main(int argc, char **argv)
 		const uint32_t now = SDL_GetTicks();
 
 		if (g_connected) {
-			if (auto_refresh && !rv_poll(s)) {
+			if (!rv_poll(s, auto_refresh)) {
 				/* The server disconnected (app crashed/exited). */
 				if (g_fd >= 0) { close(g_fd); g_fd = -1; }
 				g_connected = false;
-				rv_rgot = rv_rpos = 0;
+				memset(&g_mb, 0, sizeof(g_mb));
 				s.has_pong = s.has_met = false;
 				g_tree.count = g_tree.fetched = 0;
-				g_leaks.count = 0;
+				g_leaks.count = g_leaks.requested = 0;
 				tree_peak_reset();
 				s_last_try = now;
 			}
@@ -519,12 +551,12 @@ int main(int argc, char **argv)
 				fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 				g_fd = fd;
 				g_connected = true;
-				rv_rgot = rv_rpos = 0;
+				memset(&g_mb, 0, sizeof(g_mb));
 				s.has_pong = s.has_met = false;
 				g_tree.count = g_tree.fetched = 0;
-				g_leaks.count = 0;
+				g_leaks.count = g_leaks.requested = 0;
 				tree_peak_reset();
-				rv_poll(s);
+				rv_poll(s, true);
 			}
 		}
 
@@ -542,12 +574,14 @@ int main(int argc, char **argv)
 		if (ImGui::Button("Reconnect") && !g_connected) {
 			if (g_fd >= 0) { close(g_fd); g_fd = -1; }
 			g_connected = false;
+			memset(&g_mb, 0, sizeof(g_mb));
 			s.has_pong = s.has_met = false;
 			g_tree.count = g_tree.fetched = 0;
-			g_leaks.count = 0;
+			g_leaks.count = g_leaks.requested = 0;
 			tree_peak_reset();
 			s_last_try = 0;   /* reintento inmediato en el próximo frame */
 		}
+		ImGui::SameLine();
 		ImGui::Checkbox("auto refresh", &auto_refresh);
 		ImGui::End();
 

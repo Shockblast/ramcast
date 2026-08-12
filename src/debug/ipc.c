@@ -102,10 +102,17 @@ static int ipc_send_msg(int fd, uint8_t type, uint16_t flags,
 	   game alloc/free event path vs. the IPC service thread) cannot
 	   interleave frames and corrupt the stream the GUI parses. */
 	pthread_mutex_lock(&g_srv.send_lock);
-	int ok = (send(fd, hdr, RC_IPC_HEADER_SIZE, MSG_NOSIGNAL)
-	             == RC_IPC_HEADER_SIZE);
-	if (ok && plen)
-		ok = (send(fd, payload, plen, MSG_NOSIGNAL) == (ssize_t)plen);
+	ssize_t n1 = send(fd, hdr, RC_IPC_HEADER_SIZE, MSG_NOSIGNAL);
+	ssize_t n2 = plen ? send(fd, payload, plen, MSG_NOSIGNAL) : (ssize_t)plen;
+	int ok = (n1 == RC_IPC_HEADER_SIZE) && (!plen || n2 == (ssize_t)plen);
+	if (!ok) {
+		/* A half-written frame desyncs the byte stream: the client would
+		   wait forever for a payload that never arrives and misparse the
+		   next message, eventually dropping it. Signal a clean error to the
+		   client (shutdown -> EOF -> reconnect) instead of leaving a corrupt
+		   stream on the wire. */
+		shutdown(fd, SHUT_RDWR);
+	}
 	pthread_mutex_unlock(&g_srv.send_lock);
 	return ok ? 0 : -1;
 }
@@ -426,7 +433,25 @@ static int ipc_send_tree(int fd)
 	if (!buf)
 		return -1;
 
-	pthread_mutex_lock(&managed_mutex);
+	/* Do not stall the IPC service thread waiting for the managed-heap lock
+	 * (the game may hold it for a long time while loading a map, carving
+	 * islands or relocating). Instead trylock and, if contended, retry for a
+	 * short bounded budget so we still deliver a real tree during ordinary
+	 * alloc churn. Only if the lock stays busy for the whole budget do we
+	 * reply with an empty tree (the GUI re-requests every ~500ms), which
+	 * keeps the server from ever freezing behind its single-connection
+	 * accept backlog. */
+	if (pthread_mutex_trylock(&managed_mutex) != 0) {
+		int spins = 0;
+		do {
+			usleep(1000);
+			if (++spins >= 15) {          /* ~15 ms budget, non-fatal */
+				free(buf);
+				ipc_send_msg(fd, RC_IPC_RESP_TREE, 0, NULL, 0);
+				return 0;
+			}
+		} while (pthread_mutex_trylock(&managed_mutex) != 0);
+	}
 
 	size_t n = 0;
 	ramcast_island_t isl = ramcast_island_head;
