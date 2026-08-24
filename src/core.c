@@ -110,13 +110,25 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 	ramcast_island_tail = NULL;
 	ramcast_region_init();
 
-	/* Internal Island: separate debug universe, 1MB */
+	/* Internal Island: carve from the top of the audited pool. A separate
+	   platform_mem_reserve() (a second sbrk) fails on Dreamcast because
+	   dc_mem_reserve() reserves all remaining memory for the main pool on
+	   its first call, leaving nothing (ramcast_internal_base stays NULL and
+	   every Mem_BufferCreate* fails). Carving from the pool guarantees the
+	   internal universe is always valid on both platforms. */
 	if (!ramcast_internal_base) {
-		uintptr_t internal_start = 0;
 		size_t internal_size = RAMCAST_INTERNAL_SIZE;
-		platform_mem_reserve(&internal_start, &internal_size, RAMCAST_INTERNAL_SIZE);
-		ramcast_internal_base = (uint8_t *)internal_start;
+		if (internal_size > ramcast_pool_total)
+			internal_size = ramcast_pool_total;
+		internal_size = RAMCAST_ALIGN_32(internal_size);
+
+		uintptr_t base = (uintptr_t)ramcast_pool + ramcast_pool_total - internal_size;
+		ramcast_internal_base = (uint8_t *)base;
 		ramcast_internal_used = 0;
+
+		/* Shrink the visible pool so islands created below (managed heap,
+		   StaticPool, HunkPool) never overlap the internal universe. */
+		ramcast_pool_total -= internal_size;
 	}
 
 	RAMCAST_LOG("[RAMCAST] Initializing heap (%u MB)...\n",
