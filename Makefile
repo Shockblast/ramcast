@@ -320,13 +320,24 @@ endif
 # DC Tests & Demo                                         #
 # ------------------------------------------------------ #
 ifdef KOS_AVAILABLE
-TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/dreamcast/%.elf,$(TEST_SRCS)) \
-             $(patsubst tests/%.c,$(BIN_DIR)/dreamcast/%.elf,$(DC_TEST_SRCS))
+TEST_BINS_FLAT := $(patsubst tests/%.c,$(BIN_DIR)/dreamcast/%.elf,$(TEST_SRCS))
+TEST_BINS_DCONLY := $(patsubst tests/dreamcast/%.c,$(BIN_DIR)/dreamcast/%.elf,$(DC_TEST_SRCS))
+TEST_BINS := $(TEST_BINS_FLAT) $(TEST_BINS_DCONLY)
 TARGET_EXAMPLE := $(BIN_DIR)/dreamcast/demo.elf
+# NOTE: keep these above their use (immediate expansion).
+TEST_BIN_ONLY := $(TEST_BINS:.elf=.bin)
+DEMO_BIN := $(TARGET_EXAMPLE:.elf=.bin)
 
-test: $(TARGET_HW) $(TEST_BINS)
+test: $(TARGET_HW) $(TEST_BINS) $(TEST_BIN_ONLY)
 
-$(BIN_DIR)/%.elf: $(BUILD_DIR)/tests/%.o $(TARGET_HW)
+# Multiplatform tests: tests/F.c -> $(BUILD_DIR)/tests/F.o -> bin/dreamcast/F.elf
+$(TEST_BINS_FLAT): $(BIN_DIR)/dreamcast/%.elf: $(BUILD_DIR)/tests/%.o $(TARGET_HW)
+	$(call print_cmd,LD[TEST],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_HW) $(ALL_LIBS)
+
+# Dreamcast-only tests: tests/dreamcast/G.c -> $(BUILD_DIR)/tests/dreamcast/G.o
+$(TEST_BINS_DCONLY): $(BIN_DIR)/dreamcast/%.elf: $(BUILD_DIR)/tests/dreamcast/%.o $(TARGET_HW)
 	$(call print_cmd,LD[TEST],$@)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_HW) $(ALL_LIBS)
@@ -336,7 +347,7 @@ $(BUILD_DIR)/tests/%.o: tests/%.c
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(KOS_CC) -c $(ALL_CFLAGS) $(TEST_CFLAGS) -MMD -MP -o $@ $<
 
-example: $(TARGET_EXAMPLE)
+example: $(TARGET_EXAMPLE) $(DEMO_BIN)
 
 $(TARGET_EXAMPLE): $(TARGET_HW) $(BUILD_DIR)/examples/demo.o
 	$(call print_cmd,LD[EX],$@)
@@ -346,7 +357,20 @@ $(TARGET_EXAMPLE): $(TARGET_HW) $(BUILD_DIR)/examples/demo.o
 $(BUILD_DIR)/examples/%.o: examples/%.c
 	$(call print_cmd,CC[EX],$<)
 	$(Q)mkdir -p $(dir $@)
-	$(Q)$(KOS_CC) -c $(ALL_CFLAGS) -MMD -MP -o $@ $<
+	$(Q)$(KOS_CC) -c $(ALL_CFLAGS) $(TEST_CFLAGS) -MMD -MP -o $@ $<
+
+# Raw binaries for Dreamshell filemanager (.bin -> exec -b -> arch_exec
+# takeover). The .elf in-process exec path is fragile (live OS underneath:
+# stdout may block, video re-init can hang, and the RAM audit starves
+# resident threads); .bin boots like the emulator. Built as part of the
+# normal test/example flow so the SD always has fresh binaries.
+# (TEST_BIN_ONLY/DEMO_BIN are defined above, next to TEST_BINS.)
+
+test-bin: $(TARGET_HW) $(TEST_BIN_ONLY) $(DEMO_BIN)
+
+$(BIN_DIR)/dreamcast/%.bin: $(BIN_DIR)/dreamcast/%.elf
+	$(call print_cmd,OBJCOPY,$@)
+	$(Q)$(KOS_OBJCOPY) -O binary $< $@
 endif
 
 # ------------------------------------------------------ #
@@ -645,6 +669,11 @@ cleanall: clean
 	@echo "Deep clean done."
 
 -include $(BUILD_DIR)/*.d
--include $(BUILD_DIR)/**/*.d
+-include $(BUILD_DIR)/*/*.d
+-include $(BUILD_DIR)/*/*/*.d
+-include $(BUILD_DIR)/*/*/*/*.d
+# NOTE: make does not expand ** recursively, so every depth needs its own
+# line. Without these, header-only changes (e.g. tests/dreamcast/screen.h)
+# silently skip recompiling dependents (stale binaries on the SD card).
 
-.PHONY: all pc pc32 test test_pc test_pc32 example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_all check config clean cleanall debug_pc debug_pc32 debug_dc test_debug_pc test_debug_pc32
+.PHONY: all pc pc32 test test-bin test_pc test_pc32 example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_all check config clean cleanall debug_pc debug_pc32 debug_dc test_debug_pc test_debug_pc32

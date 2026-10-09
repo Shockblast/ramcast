@@ -24,14 +24,14 @@
 !README.md
 !AGENTS.md
 !LICENSE
-!PLAN_BUFFERS.md
-!PLAN_RAMVIEW.md
 !docs/
 !docs/**
 
 # 6. Allow Tests & Examples
 !tests/
 !tests/*.c
+!tests/dreamcast/
+!tests/dreamcast/*
 !examples/
 !examples/*.c
 !tools/
