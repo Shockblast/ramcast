@@ -179,6 +179,16 @@ static inline void rv_mailbox_clear(rv_mailbox_t *mb)
 	memset(mb, 0, sizeof(*mb));
 }
 
+/* Full stream reset: mailbox + accumulation buffer. Call on every
+ * (re)connect and manual reconnect so a previous connection cut
+ * mid-message cannot poison the next one with stale bytes (which used
+ * to surface as an instant magic-mismatch -> reconnect loop). */
+static inline void rv_stream_reset(rv_mailbox_t *mb)
+{
+	memset(mb, 0, sizeof(*mb));
+	rv_mgot = rv_mpos = 0;
+}
+
 static inline int rv_drain(int fd, rv_mailbox_t *mb)
 {
 	if (fd < 0) return -1;
@@ -217,9 +227,17 @@ static inline int rv_drain(int fd, rv_mailbox_t *mb)
 		memcpy(&len,   hp + 8, 4);
 		memcpy(&t,     hp + 12, 1);
 		memcpy(&seq,   hp + 13, 4);
-		if (magic != RC_IPC_MAGIC || ver != RC_IPC_PROTO_VERSION)
+		if (magic != RC_IPC_MAGIC || ver != RC_IPC_PROTO_VERSION) {
+			/* Desync: drop the stale bytes so the next drain (or the
+			 * next connection) starts from a clean stream instead of
+			 * re-parsing the same garbage forever. */
+			rv_mgot = rv_mpos = 0;
 			return -1;
-		if (len > RV_SLOT_MAX) return -1;
+		}
+		if (len > RV_SLOT_MAX) {
+			rv_mgot = rv_mpos = 0;
+			return -1;
+		}
 
 		size_t msglen = RC_IPC_HEADER_SIZE + len;
 		if (rv_mgot - rv_mpos < msglen)

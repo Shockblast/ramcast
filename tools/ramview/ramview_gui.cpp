@@ -51,21 +51,34 @@ static bool rv_take(rv_slot_t *slot, void *dst, size_t sz)
 
 /* Called every frame: drains the socket non-blocking, routes each complete
  * response into its mailbox slot and applies the ones the GUI wants, then
- * issues any periodic request. Returns false only on disconnect. */
+ * issues any periodic request. Returns false only on disconnect.
+ *
+ * Request pacing (anti-flood): PING at most every 500 ms until the handshake
+ * completes, GET_METRICS at most every 100 ms (10 Hz) while auto-refresh is
+ * on. The server is single-connection with a bounded TX queue; spraying one
+ * request per render frame (~60 Hz) saturates it under Quake-like churn and
+ * evicts the very responses the GUI waits for. */
+#define RV_PING_MIN_INTERVAL_MS 500u
+#define RV_METRICS_MIN_INTERVAL_MS 100u
 static bool rv_poll(Stats &s, bool do_metrics)
 {
 	if (g_fd < 0) return false;
 	int dr = rv_drain(g_fd, &g_mb);
 	if (dr < 0) return false;             /* disconnect */
 
+	static uint32_t s_last_ping_ms = 0;
+	static uint32_t s_last_met_ms = 0;
+	uint32_t now = SDL_GetTicks();
+
 	/* Handshake first: keep asking for PONG until it arrives. */
 	if (!s.has_pong) {
 		if (g_mb.pong.valid) {
 			if (rv_take(&g_mb.pong, &s.pong, sizeof(s.pong)))
 				s.has_pong = true;
-		} else {
+		} else if (now - s_last_ping_ms >= RV_PING_MIN_INTERVAL_MS) {
 			int r = rv_send(g_fd, RC_IPC_REQ_PING, NULL, 0);
 			if (r < 0) return false;          /* real disconnect */
+			if (r == 0) s_last_ping_ms = now;
 		}
 	}
 
@@ -74,8 +87,11 @@ static bool rv_poll(Stats &s, bool do_metrics)
 		if (g_mb.metrics.valid)
 			if (rv_take(&g_mb.metrics, &s.met, sizeof(s.met)))
 				s.has_met = true;
-		int r = rv_send(g_fd, RC_IPC_REQ_GET_METRICS, NULL, 0);
-		if (r < 0) return false;              /* real disconnect */
+		if (now - s_last_met_ms >= RV_METRICS_MIN_INTERVAL_MS) {
+			int r = rv_send(g_fd, RC_IPC_REQ_GET_METRICS, NULL, 0);
+			if (r < 0) return false;              /* real disconnect */
+			if (r == 0) s_last_met_ms = now;
+		}
 	}
 	return true;
 }
@@ -201,6 +217,7 @@ static void draw_leaks(void)
 
 /* --- MemTree panel: hierarchical named-memory tree (Phase 2) --- */
 #define RV_TREE_CAP 256
+#define RV_TREE_MIN_INTERVAL_MS 500u /* 2 Hz, matches server tree throttle */
 struct TreeState {
 	ramcast_ipc_node_t nodes[RV_TREE_CAP];
 	char name[RV_TREE_CAP][40];
@@ -414,7 +431,7 @@ static void draw_tree(void)
 	ImGui::TextUnformatted(g_tree.count ? "(fetched)" : "(empty)");
 	if (g_tree.auto_refresh) {
 		uint32_t t = SDL_GetTicks();
-		if (g_tree.last_ms == 0 || t - g_tree.last_ms >= 500) {
+		if (g_tree.last_ms == 0 || t - g_tree.last_ms >= RV_TREE_MIN_INTERVAL_MS) {
 			g_tree.last_ms = t;
 			rv_fetch_tree();
 		}
@@ -535,9 +552,10 @@ int main(int argc, char **argv)
 				/* The server disconnected (app crashed/exited). */
 				if (g_fd >= 0) { close(g_fd); g_fd = -1; }
 				g_connected = false;
-				memset(&g_mb, 0, sizeof(g_mb));
+				rv_stream_reset(&g_mb);
 				s.has_pong = s.has_met = false;
 				g_tree.count = g_tree.fetched = 0;
+				g_tree.last_ms = 0;
 				g_leaks.count = g_leaks.requested = 0;
 				tree_peak_reset();
 				s_last_try = now;
@@ -551,9 +569,10 @@ int main(int argc, char **argv)
 				fcntl(fd, F_SETFL, fl | O_NONBLOCK);
 				g_fd = fd;
 				g_connected = true;
-				memset(&g_mb, 0, sizeof(g_mb));
+				rv_stream_reset(&g_mb);
 				s.has_pong = s.has_met = false;
 				g_tree.count = g_tree.fetched = 0;
+				g_tree.last_ms = 0;
 				g_leaks.count = g_leaks.requested = 0;
 				tree_peak_reset();
 				rv_poll(s, true);
@@ -574,9 +593,10 @@ int main(int argc, char **argv)
 		if (ImGui::Button("Reconnect") && !g_connected) {
 			if (g_fd >= 0) { close(g_fd); g_fd = -1; }
 			g_connected = false;
-			memset(&g_mb, 0, sizeof(g_mb));
+			rv_stream_reset(&g_mb);
 			s.has_pong = s.has_met = false;
 			g_tree.count = g_tree.fetched = 0;
+			g_tree.last_ms = 0;
 			g_leaks.count = g_leaks.requested = 0;
 			tree_peak_reset();
 			s_last_try = 0;   /* reintento inmediato en el próximo frame */
