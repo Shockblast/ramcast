@@ -4,8 +4,11 @@
 extern void ram_sq_flush_real(const void *addr);
 
 void dc_mem_zero_sq(void *dest, size_t size) {
-	/* Head: 0-31 bytes to reach 32B alignment */
-	size_t head = (uintptr_t)dest & 31;
+	/* Head: bytes needed to reach 32B alignment (0 if already aligned).
+	 * The SQ burst below requires a 32B-aligned address; using the raw
+	 * misalignment as the count leaves dest unaligned and hangs/crashes. */
+	size_t misalign = (uintptr_t)dest & 31;
+	size_t head = misalign ? 32 - misalign : 0;
 	if (RAMCAST_UNLIKELY(head)) {
 		if (head > size) head = size;
 		memset(dest, 0, head);
@@ -88,8 +91,9 @@ void dc_mem_copy_sq(void *dest, const void *src, size_t size) {
 void dc_mem_set32_sq(void *dest, uint32_t val, size_t count) {
 	if (RAMCAST_UNLIKELY(count == 0)) return;
 
-	/* Head: up to 7 uint32_t values to reach 32B alignment */
-	size_t head = ((uintptr_t)dest & 31) >> 2;
+	/* Head: uint32_t values needed to reach 32B alignment (0 if aligned). */
+	size_t misalign = (uintptr_t)dest & 31;
+	size_t head = misalign ? (32 - misalign) >> 2 : 0;
 	if (RAMCAST_UNLIKELY(head)) {
 		if (head > count) head = count;
 		uint32_t *p = (uint32_t *)dest;
@@ -116,12 +120,14 @@ void dc_mem_set32_sq(void *dest, uint32_t val, size_t count) {
 		volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
 		size_t sq_count = size >> 5;
 
-		d[0] = d[1] = d[2] = d[3] = val;
-		d[4] = d[5] = d[6] = d[7] = val;
-
 		void *sq_start = dest;
 		uint8_t *ptr = (uint8_t *)dest;
 		while (sq_count--) {
+			/* Refill per burst (same pattern as dc_mem_copy_sq): the
+			 * queue contents must be valid at every PREF, not just
+			 * the first one. */
+			d[0] = d[1] = d[2] = d[3] = val;
+			d[4] = d[5] = d[6] = d[7] = val;
 			ram_sq_flush_real(ptr);
 			ptr += 32;
 		}

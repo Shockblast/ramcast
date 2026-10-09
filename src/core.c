@@ -176,6 +176,20 @@ void RAMCAST_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 }
 
 void * RAMCAST_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
+	if (RAMCAST_UNLIKELY(count == 0)) return dest;
+	if (RAMCAST_UNLIKELY(((uintptr_t)dest & 3))) {
+		/* SH-4 faults on misaligned word stores (and the SQ path needs
+		 * 4B alignment): emit the value as a little-endian byte stream. */
+		uint8_t *b = (uint8_t *)dest;
+		for (size_t i = 0; i < count; i++) {
+			b[0] = (uint8_t)val;
+			b[1] = (uint8_t)(val >> 8);
+			b[2] = (uint8_t)(val >> 16);
+			b[3] = (uint8_t)(val >> 24);
+			b += 4;
+		}
+		return dest;
+	}
 	size_t aligned_count = count & ~7u;
 	if (aligned_count > 0) {
 		platform_mem_set32_sq(dest, val, aligned_count);
@@ -191,7 +205,18 @@ void * RAMCAST_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 
 void *RAMCAST_ATTR_HOT Mem_Set16(void *dest, uint16_t val, size_t count) {
 	uintptr_t addr = (uintptr_t)dest;
-	
+
+	if (RAMCAST_UNLIKELY(count == 0)) return dest;
+	if (RAMCAST_UNLIKELY(addr & 1)) {
+		/* Odd address: word stores would fault on SH-4. Byte stream. */
+		uint8_t *b = (uint8_t *)dest;
+		for (size_t i = 0; i < count; i++) {
+			b[0] = (uint8_t)val;
+			b[1] = (uint8_t)(val >> 8);
+			b += 2;
+		}
+		return dest;
+	}
 	/* Optimization: If aligned and enough count, pack to 32-bit and use Mem_Set32 */
 	if (count >= 4 && (addr & 1) == 0) {
 		uint32_t val32 = ((uint32_t)val << 16) | val;
