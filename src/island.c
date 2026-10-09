@@ -100,6 +100,21 @@ void Mem_SetFallback(ramcast_island_t primary, ramcast_island_t fallback) {
 	if (primary) primary->fallback = fallback;
 }
 
+ramcast_island_t Mem_FindIsland(const char *name) {
+	struct ramcast_island_s *isl;
+	if (!name || !name[0]) return NULL;
+	RAMCAST_LOCK();
+	for (isl = ramcast_island_head; isl; isl = isl->next) {
+		if (isl->magic == RAMCAST_ISLAND_MAGIC &&
+		    strncmp(isl->name, name, sizeof(isl->name)) == 0) {
+			RAMCAST_UNLOCK();
+			return isl;
+		}
+	}
+	RAMCAST_UNLOCK();
+	return NULL;
+}
+
 RAMCAST_ATTR_HOT void Mem_ClearIsland(ramcast_island_t island) {
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC)) return;
 	

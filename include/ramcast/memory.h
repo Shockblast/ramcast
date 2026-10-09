@@ -64,6 +64,9 @@ void Mem_ClearIsland(ramcast_island_t island);
 void Mem_EraseIsland(ramcast_island_t island);
 void Mem_SetFallback(ramcast_island_t primary, ramcast_island_t fallback);
 void Mem_DestroyIsland(ramcast_island_t island);
+/* Finds an island by name (e.g. "System" for the managed heap, to anchor
+ * named regions over zone allocations). Returns NULL if not found. */
+ramcast_island_t Mem_FindIsland(const char *name);
 
 void *Mem_AllocAdaptive(size_t size, int primary_tag, int fallback_tag);
 int Mem_CheckGuards(ramcast_island_t island);

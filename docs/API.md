@@ -86,6 +86,10 @@ Links a secondary island for overflow. If primary is full, fallback is tried.
 ### `void Mem_DestroyIsland(mem_island_t island)`
 Releases island memory back to the pool.
 
+### `mem_island_t Mem_FindIsland(const char *name)`
+Finds an island by name (e.g. `"System"` for the managed heap, to anchor
+named regions over zone allocations). Returns NULL if not found.
+
 ### `void Mem_IslandLock(ramcast_island_t island)`
 Lock island: prevents `Mem_BufferCreate` and `Mem_BufferDestroy` on this island.
 Existing buffers remain readable/writable.
