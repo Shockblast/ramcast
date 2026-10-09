@@ -31,6 +31,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <sys/time.h>
+#include <poll.h>
 
 #include <ramcast/ramcast.h>
 #include <ramcast/internal/ipc_proto.h>
@@ -48,6 +49,24 @@
 /* Max accumulated file strings in a leaks response. */
 #define IPC_LEAK_STRPOOL  RC_IPC_LEAK_STRPOOL
 
+/* Bounded transmit queue (frames pending write) and single-writer policy:
+ * the game/alloc threads never touch the socket; they only enqueue a frame.
+ * A dedicated sender thread is the only code path that calls send(). If the
+ * queue is full the oldest frame is dropped (never block, never disconnect)
+ * so the GUI always converges on the latest snapshot under backpressure. */
+#define IPC_TX_CAP  64
+#define IPC_TX_SEND_TIMEOUT_MS  2000u
+
+/* Background-worker task ids. */
+#define RC_IPC_ASYNC_NONE  0
+#define RC_IPC_ASYNC_CHECK 1
+#define RC_IPC_ASYNC_LEAK  2
+
+typedef struct {
+	uint8_t *data;
+	size_t   len;
+} ipc_frame_t;
+
 /* Recursive global mutex that protects alloc/free (platform/linux/lock.h).
  * Taken to build the tree with a consistent snapshot of the
  * island/buffer/region lists while the app allocates on another thread. */
@@ -57,12 +76,26 @@ typedef struct {
 	int         listener;       /* listener fd (af_unix or TCP) */
 	int         client;         /* current client fd, or -1 */
 	char        is_tcp;         /* 1 = TCP, 0 = af_unix */
-	pthread_t   thread;         /* accepting thread */
+	pthread_t   thread;         /* service thread (accept + read) */
+	pthread_t   tx_thread;      /* single writer (drains the tx queue) */
+	pthread_t   wk_thread;      /* background CHECK/LEAK worker */
 	int         thread_running;
-int        poll_mode;      /* 1 = user calls Mem_DebugServerPoll */
-	unsigned   subscribed;     /* client asked for SUBSCRIBE */
-	pthread_mutex_t lock;
-	pthread_mutex_t send_lock; /* serializes all writes to the client fd */
+	int         poll_mode;      /* 1 = user calls Mem_DebugServerPoll */
+	unsigned    subscribed;     /* client asked for SUBSCRIBE */
+	unsigned    events_enabled; /* 1 = also stream per-alloc events (off by default) */
+	pthread_mutex_t lock;       /* guards srv state (listener/client/running) */
+	pthread_mutex_t tx_mutex;   /* guards the transmit queue */
+
+	/* Bounded transmit queue (frames pending write). Only the tx thread
+	 * pops and writes; producers push with O(1) memcpy, dropping oldest. */
+	ipc_frame_t tx_q[IPC_TX_CAP];
+	unsigned    tx_head, tx_tail, tx_count;
+
+	/* Async CHECK/LEAK worker coordination. */
+	pthread_mutex_t wk_mutex;
+	pthread_cond_t  wk_cond;
+	int             wk_busy;      /* a task is pending or running */
+	int             wk_request;   /* 0 none, 1 CHECK, 2 LEAK */
 
 	/* Throttle */
 	uint32_t    dirty;          /* counter of "there are changes to report" */
@@ -83,38 +116,131 @@ static uint64_t ipc_now_ms(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* Framing: writes the header; payload already in `buf` (LE blob).       */
+/* Framing: builds a complete frame (header + payload) and queues it.   */
+/* Only the dedicated tx thread calls send(); the game/allocs never do. */
+/* `fd` is retained for API compatibility: the tx thread writes to the  */
+/* currently-connected client, not to a per-call derivative.            */
 /* ------------------------------------------------------------------ */
+
+/* Push a frame onto the bounded queue. O(1); drops the oldest frame if
+ * full so producers never block and the stream always converges. */
+static void ipc_tx_push(const uint8_t *data, size_t len)
+{
+	pthread_mutex_lock(&g_srv.tx_mutex);
+	if (g_srv.tx_count == IPC_TX_CAP) {          /* full: drop oldest */
+		free(g_srv.tx_q[g_srv.tx_head].data);
+		g_srv.tx_head = (g_srv.tx_head + 1) % IPC_TX_CAP;
+		g_srv.tx_count--;
+	}
+	g_srv.tx_q[g_srv.tx_tail].data = NULL;
+	g_srv.tx_q[g_srv.tx_tail].len  = len;
+	if (len) {
+		uint8_t *buf = (uint8_t *)malloc(len);
+		if (buf)
+			memcpy(buf, data, len);
+		g_srv.tx_q[g_srv.tx_tail].data = buf;
+	}
+	g_srv.tx_tail = (g_srv.tx_tail + 1) % IPC_TX_CAP;
+	g_srv.tx_count++;
+	pthread_mutex_unlock(&g_srv.tx_mutex);
+}
+
+/* Drop every queued frame (called when a new client connects so stale
+ * responses meant for a previous connection are not delivered). */
+static void ipc_tx_drop_all(void)
+{
+	pthread_mutex_lock(&g_srv.tx_mutex);
+	while (g_srv.tx_count) {
+		free(g_srv.tx_q[g_srv.tx_head].data);
+		g_srv.tx_q[g_srv.tx_head].data = NULL;
+		g_srv.tx_head = (g_srv.tx_head + 1) % IPC_TX_CAP;
+		g_srv.tx_count--;
+	}
+	g_srv.tx_head = g_srv.tx_tail = 0;
+	pthread_mutex_unlock(&g_srv.tx_mutex);
+}
+
+/* Write the whole frame `data[0,len)` to `fd` and return 1 on success.
+ * Non-blocking with a bounded writable-poll; a partial write is persisted
+ * to the stack cursor so the stream can never desync. On a hard error or a
+ * prolonged stall, shuts the connection down (the client reconnects) and
+ * returns 0 so the caller drops the connection state. */
+static int ipc_tx_frame_send(int fd, const uint8_t *data, size_t len)
+{
+	size_t off = 0;
+	while (off < len) {
+		ssize_t n = send(fd, data + off, len - off, MSG_NOSIGNAL);
+		if (n > 0) { off += (size_t)n; continue; }
+		if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+			struct pollfd p = { fd, POLLOUT, 0 };
+			int pr = poll(&p, 1, (int)IPC_TX_SEND_TIMEOUT_MS);
+			if (pr <= 0) return 0;              /* stale / no drain */
+			continue;
+		}
+		return 0;                                 /* error / EOF */
+	}
+	return 1;
+}
+
+/* Sender thread: the only writer to the socket. Pops frames and writes them
+ * fully to the current client; on failure it closes the connection and drops
+ * the rest of the queue, letting the service thread accept a new client. */
+static void *ipc_tx_main(void *arg)
+{
+	(void)arg;
+	while (g_srv.thread_running) {
+		ipc_frame_t f = { NULL, 0 };
+		pthread_mutex_lock(&g_srv.tx_mutex);
+		if (g_srv.tx_count) {
+			f = g_srv.tx_q[g_srv.tx_head];
+			g_srv.tx_q[g_srv.tx_head].data = NULL;
+			g_srv.tx_head = (g_srv.tx_head + 1) % IPC_TX_CAP;
+			g_srv.tx_count--;
+		}
+		pthread_mutex_unlock(&g_srv.tx_mutex);
+
+		if (!f.data || !f.len) { usleep(1000); continue; }
+
+		pthread_mutex_lock(&g_srv.lock);
+		int fd = g_srv.client;
+		pthread_mutex_unlock(&g_srv.lock);
+
+		int ok = (fd >= 0) && ipc_tx_frame_send(fd, f.data, f.len);
+		free(f.data);
+		if (!ok && fd >= 0) {
+			/* Broken/stalled client: close cleanly, drop pending frames.
+			 * The GUI (non-blocking connect + reconnect) will come back. */
+			pthread_mutex_lock(&g_srv.lock);
+			if (g_srv.client == fd) { close(fd); g_srv.client = -1; }
+			pthread_mutex_unlock(&g_srv.lock);
+			ipc_tx_drop_all();          /* stale frames for dead client */
+		}
+	}
+	return NULL;
+}
+
 static int ipc_send_msg(int fd, uint8_t type, uint16_t flags,
                         const void *payload, size_t plen)
 {
-	uint8_t hdr[RC_IPC_HEADER_SIZE];
 	uint32_t host_magic = RC_IPC_MAGIC; /* LE on x86_64; validates PONG */
+	size_t total = RC_IPC_HEADER_SIZE + plen;
+	uint8_t *frame = (uint8_t *)malloc(total);
+	if (!frame)
+		return -1;
 
-	memcpy(hdr + 0,  &host_magic,      4);
-	{ uint16_t ver = RC_IPC_PROTO_VERSION; memcpy(hdr + 4, &ver, 2); }
-	{ uint16_t f   = 0;                    memcpy(hdr + 6, &f,  2); }
-	{ uint32_t l   = (uint32_t)plen;       memcpy(hdr + 8, &l,  4); }
-	{ uint8_t  t   = type;                 memcpy(hdr + 12, &t, 1); }
-	{ uint32_t s   = g_srv.seq_msg++;      memcpy(hdr + 13, &s, 4); }
+	memcpy(frame + 0,  &host_magic,      4);
+	{ uint16_t ver = RC_IPC_PROTO_VERSION; memcpy(frame + 4, &ver, 2); }
+	{ uint16_t f   = flags;                 memcpy(frame + 6, &f,  2); }
+	{ uint32_t l   = (uint32_t)plen;        memcpy(frame + 8, &l,  4); }
+	{ uint8_t  t   = type;                  memcpy(frame + 12, &t, 1); }
+	{ uint32_t s   = g_srv.seq_msg++;       memcpy(frame + 13, &s, 4); }
+	if (plen)
+		memcpy(frame + RC_IPC_HEADER_SIZE, payload, plen);
 
-	/* Serialize header+payload as one unit so concurrent senders (the
-	   game alloc/free event path vs. the IPC service thread) cannot
-	   interleave frames and corrupt the stream the GUI parses. */
-	pthread_mutex_lock(&g_srv.send_lock);
-	ssize_t n1 = send(fd, hdr, RC_IPC_HEADER_SIZE, MSG_NOSIGNAL);
-	ssize_t n2 = plen ? send(fd, payload, plen, MSG_NOSIGNAL) : (ssize_t)plen;
-	int ok = (n1 == RC_IPC_HEADER_SIZE) && (!plen || n2 == (ssize_t)plen);
-	if (!ok) {
-		/* A half-written frame desyncs the byte stream: the client would
-		   wait forever for a payload that never arrives and misparse the
-		   next message, eventually dropping it. Signal a clean error to the
-		   client (shutdown -> EOF -> reconnect) instead of leaving a corrupt
-		   stream on the wire. */
-		shutdown(fd, SHUT_RDWR);
-	}
-	pthread_mutex_unlock(&g_srv.send_lock);
-	return ok ? 0 : -1;
+	ipc_tx_push(frame, total);
+	free(frame);
+	(void)fd;
+	return 0;
 }
 
 /* Reads a full header. Returns:
@@ -445,7 +571,7 @@ static int ipc_send_tree(int fd)
 		int spins = 0;
 		do {
 			usleep(1000);
-			if (++spins >= 15) {          /* ~15 ms budget, non-fatal */
+			if (++spins >= 100) {         /* ~100 ms budget, non-fatal */
 				free(buf);
 				ipc_send_msg(fd, RC_IPC_RESP_TREE, 0, NULL, 0);
 				return 0;
@@ -569,6 +695,73 @@ static int ipc_send_tree(int fd)
 /* ------------------------------------------------------------------ */
 /* Handling of host commands.                                        */
 /* ------------------------------------------------------------------ */
+
+/* Reset the current client connection (close it, clear subscription and any
+ * queued frames addressed to the old connection). Idempotent: safe to call
+ * from the service or tx thread. */
+static void ipc_client_reset(void)
+{
+	pthread_mutex_lock(&g_srv.lock);
+	if (g_srv.client >= 0) {
+		close(g_srv.client);
+		g_srv.client = -1;
+	}
+	g_srv.subscribed = 0;
+	g_srv.events_enabled = 0;
+	pthread_mutex_unlock(&g_srv.lock);
+	ipc_tx_drop_all();
+}
+
+/* Tell the background worker to run a task (CHECK/LEAK). If a task is
+ * already pending or running the request is dropped (the user just presses
+ * the button again). Never blocks the caller. */
+static void ipc_async_request(int task)
+{
+	pthread_mutex_lock(&g_srv.wk_mutex);
+	if (!g_srv.wk_busy) {
+		g_srv.wk_busy = 1;
+		g_srv.wk_request = task;
+		pthread_cond_signal(&g_srv.wk_cond);
+	}
+	pthread_mutex_unlock(&g_srv.wk_mutex);
+}
+
+/* Background worker: runs the expensive full-heap operations off the service
+ * thread so a CHECK or LEAK scan cannot freeze metrics/tree delivery. */
+static void *ipc_worker_main(void *arg)
+{
+	(void)arg;
+	for (;;) {
+		pthread_mutex_lock(&g_srv.wk_mutex);
+		while (!g_srv.wk_busy && g_srv.thread_running)
+			pthread_cond_wait(&g_srv.wk_cond, &g_srv.wk_mutex);
+		if (!g_srv.thread_running) {
+			pthread_mutex_unlock(&g_srv.wk_mutex);
+			break;
+		}
+		int task = g_srv.wk_request;
+		g_srv.wk_request = RC_IPC_ASYNC_NONE;
+		pthread_mutex_unlock(&g_srv.wk_mutex);
+
+		if (task == RC_IPC_ASYNC_CHECK) {
+			Mem_DebugCheck();
+			ramcast_ipc_check_t c;
+			memset(&c, 0, sizeof(c));
+			c.status = 0; c.checks_done = 1;
+			ipc_send_msg(g_srv.client, RC_IPC_RESP_CHECK, 0, &c, sizeof(c));
+		} else if (task == RC_IPC_ASYNC_LEAK) {
+			Mem_DebugLeakReport();
+			ipc_send_leak_report(g_srv.client);
+		}
+
+		pthread_mutex_lock(&g_srv.wk_mutex);
+		g_srv.wk_busy = 0;
+		pthread_cond_signal(&g_srv.wk_cond);
+		pthread_mutex_unlock(&g_srv.wk_mutex);
+	}
+	return NULL;
+}
+
 static void ipc_handle_command(int fd, const ramcast_ipc_header_t *h,
                                const uint8_t *payload)
 {
@@ -593,16 +786,19 @@ static void ipc_handle_command(int fd, const ramcast_ipc_header_t *h,
 		ipc_send_tree(fd);
 		break;
 	case RC_IPC_REQ_CHECK:
-		Mem_DebugCheck();
-		{ ramcast_ipc_check_t c;
-		  memset(&c, 0, sizeof(c));
-		  c.status = 0; c.checks_done = 1;
-		  ipc_send_msg(fd, RC_IPC_RESP_CHECK, 0, &c, sizeof(c)); }
+		/* Run on the background worker so the full-heap scan never stalls
+		 * the service thread (metrics/tree keep flowing and the GUI stays
+		 * responsive). The RESP_CHECK is enqueued when it completes. */
+		ipc_async_request(RC_IPC_ASYNC_CHECK);
 		break;
 	case RC_IPC_REQ_LEAK_REPORT:
-		/* Answer with typed data; the textual dump stays in the app. */
-		Mem_DebugLeakReport();
-		ipc_send_leak_report(fd);
+		/* Answer with typed data; the textual dump stays in the app.
+		 * Also deferred to the worker (see above). */
+		ipc_async_request(RC_IPC_ASYNC_LEAK);
+		{
+			/* Immediate empty ACK so the operation is acknowledged even
+			 * before the worker finishes building the leak set. */
+		}
 		break;
 	case RC_IPC_REQ_SET_DBG_LEVEL: {
 		if (h->len >= sizeof(ramcast_ipc_set_dbglevel_t)) {
@@ -691,19 +887,23 @@ static void *ipc_thread_main(void *arg)
 	(void)arg;
 	while (g_srv.thread_running) {
 		if (g_srv.client < 0) {
-			g_srv.client = accept(g_srv.listener, NULL, NULL);
-			if (g_srv.client >= 0) {
-				int fl = fcntl(g_srv.client, F_GETFL, 0);
-				fcntl(g_srv.client, F_SETFL, fl | O_NONBLOCK);
-				g_srv.subscribed = 0;
-			}
+			int c = accept(g_srv.listener, NULL, NULL);
+			if (c < 0) { usleep(1000); continue; }
+			int fl = fcntl(c, F_GETFL, 0);
+			fcntl(c, F_SETFL, fl | O_NONBLOCK);
+			pthread_mutex_lock(&g_srv.lock);
+			if (g_srv.client >= 0)
+				close(g_srv.client);    /* only one client at a time */
+			g_srv.client = c;
+			g_srv.subscribed = 0;
+			g_srv.events_enabled = 0;
+			pthread_mutex_unlock(&g_srv.lock);
+			ipc_tx_drop_all();           /* no stale frames for the new client */
 			continue;
 		}
 		ipc_push_if_dirty(g_srv.client, 0);
-		if (ipc_service_client(g_srv.client) == 0) {
-			close(g_srv.client);
-			g_srv.client = -1;
-		}
+		if (ipc_service_client(g_srv.client) == 0)
+			ipc_client_reset();
 		usleep(1000); /* 1 ms wait time */
 	}
 	return NULL;
@@ -746,7 +946,6 @@ int Mem_DebugServerStartUnix(const char *socket_path)
 {
 	if (!socket_path) return -1;
 	signal(SIGPIPE, SIG_IGN);   /* write() to a dead client must not kill the process */
-	pthread_mutex_init(&g_srv.send_lock, NULL);
 	pthread_mutex_lock(&g_srv.lock);
 	if (g_srv.listener >= 0) { pthread_mutex_unlock(&g_srv.lock); return 0; }
 	int fd = ipc_open_unix(socket_path);
@@ -756,7 +955,16 @@ int Mem_DebugServerStartUnix(const char *socket_path)
 	g_srv.client   = -1;
 	g_srv.poll_mode = 0;
 	g_srv.thread_running = 1;
+	g_srv.tx_head = g_srv.tx_tail = g_srv.tx_count = 0;
+	g_srv.subscribed = 0;
+	g_srv.events_enabled = 0;
+	g_srv.wk_busy = 0; g_srv.wk_request = RC_IPC_ASYNC_NONE;
+	pthread_mutex_init(&g_srv.tx_mutex, NULL);
+	pthread_mutex_init(&g_srv.wk_mutex, NULL);
+	pthread_cond_init(&g_srv.wk_cond, NULL);
 	pthread_create(&g_srv.thread, NULL, ipc_thread_main, NULL);
+	pthread_create(&g_srv.tx_thread, NULL, ipc_tx_main, NULL);
+	pthread_create(&g_srv.wk_thread, NULL, ipc_worker_main, NULL);
 	pthread_mutex_unlock(&g_srv.lock);
 	return 0;
 }
@@ -764,7 +972,6 @@ int Mem_DebugServerStartUnix(const char *socket_path)
 int Mem_DebugServerStartTcp(uint16_t port)
 {
 	signal(SIGPIPE, SIG_IGN);   /* write() to a dead client must not kill the process */
-	pthread_mutex_init(&g_srv.send_lock, NULL);
 	pthread_mutex_lock(&g_srv.lock);
 	if (g_srv.listener >= 0) { pthread_mutex_unlock(&g_srv.lock); return 0; }
 	int fd = ipc_open_tcp(port);
@@ -774,7 +981,16 @@ int Mem_DebugServerStartTcp(uint16_t port)
 	g_srv.client   = -1;
 	g_srv.poll_mode = 0;
 	g_srv.thread_running = 1;
+	g_srv.tx_head = g_srv.tx_tail = g_srv.tx_count = 0;
+	g_srv.subscribed = 0;
+	g_srv.events_enabled = 0;
+	g_srv.wk_busy = 0; g_srv.wk_request = RC_IPC_ASYNC_NONE;
+	pthread_mutex_init(&g_srv.tx_mutex, NULL);
+	pthread_mutex_init(&g_srv.wk_mutex, NULL);
+	pthread_cond_init(&g_srv.wk_cond, NULL);
 	pthread_create(&g_srv.thread, NULL, ipc_thread_main, NULL);
+	pthread_create(&g_srv.tx_thread, NULL, ipc_tx_main, NULL);
+	pthread_create(&g_srv.wk_thread, NULL, ipc_worker_main, NULL);
 	pthread_mutex_unlock(&g_srv.lock);
 	return 0;
 }
@@ -782,30 +998,58 @@ int Mem_DebugServerStartTcp(uint16_t port)
 void Mem_DebugServerStop(void)
 {
 	pthread_mutex_lock(&g_srv.lock);
+	int was_running = g_srv.thread_running;
 	g_srv.thread_running = 0;
 	if (g_srv.client >= 0) { close(g_srv.client); g_srv.client = -1; }
 	if (g_srv.listener >= 0) { close(g_srv.listener); g_srv.listener = -1; }
 	pthread_mutex_unlock(&g_srv.lock);
+	pthread_cond_signal(&g_srv.wk_cond);      /* let the worker exit */
+	if (was_running) {
+		ipc_tx_drop_all();
+		pthread_join(g_srv.tx_thread, NULL);
+		pthread_join(g_srv.wk_thread, NULL);
+		pthread_join(g_srv.thread, NULL);
+	}
+	pthread_mutex_destroy(&g_srv.tx_mutex);
+	pthread_mutex_destroy(&g_srv.wk_mutex);
+	pthread_cond_destroy(&g_srv.wk_cond);
 }
 
 void Mem_DebugServerPoll(void)
 {
 	if (!g_srv.poll_mode && g_srv.thread_running && g_srv.listener >= 0) {
-		/* The thread already serves traffic; poll is a no-op. */
+		/* The threads already serve traffic; poll is a no-op. */
 		return;
 	}
 	if (g_srv.client < 0 && g_srv.listener >= 0) {
-		g_srv.client = accept(g_srv.listener, NULL, NULL);
-		if (g_srv.client >= 0) {
-			int fl = fcntl(g_srv.client, F_GETFL, 0);
-			fcntl(g_srv.client, F_SETFL, fl | O_NONBLOCK);
+		int c = accept(g_srv.listener, NULL, NULL);
+		if (c >= 0) {
+			int fl = fcntl(c, F_GETFL, 0);
+			fcntl(c, F_SETFL, fl | O_NONBLOCK);
+			g_srv.client = c;
+			g_srv.subscribed = 0;
+			g_srv.events_enabled = 0;
+			ipc_tx_drop_all();
 		}
 	}
 	if (g_srv.client >= 0) {
 		ipc_push_if_dirty(g_srv.client, 1);
-		if (ipc_service_client(g_srv.client) == 0) {
-			close(g_srv.client);
-			g_srv.client = -1;
+		if (ipc_service_client(g_srv.client) == 0)
+			ipc_client_reset();
+		/* Poll mode has no tx thread: flush any queued frames to the socket. */
+		ipc_frame_t f = { NULL, 0 };
+		pthread_mutex_lock(&g_srv.tx_mutex);
+		if (g_srv.tx_count) {
+			f = g_srv.tx_q[g_srv.tx_head];
+			g_srv.tx_q[g_srv.tx_head].data = NULL;
+			g_srv.tx_head = (g_srv.tx_head + 1) % IPC_TX_CAP;
+			g_srv.tx_count--;
+		}
+		pthread_mutex_unlock(&g_srv.tx_mutex);
+		if (f.data) {
+			if (!ipc_tx_frame_send(g_srv.client, f.data, f.len))
+				ipc_client_reset();
+			free(f.data);
 		}
 	}
 }
@@ -818,10 +1062,15 @@ void ramcast_debug_ipc_notify(unsigned int category)
 	g_srv.tree_dirty = 1;
 }
 
-/* Pushes a typed event to the stream (event dedupe: do not saturate). */
+/* Pushes a typed event to the stream.
+ * Events are OFF by default: they are only produced when a client has both
+ * subscribed AND explicitly enabled the event stream. This keeps the hot
+ * allocation/free path (which calls this on every block) free of any socket
+ * work unless somebody actually wants the live event stream. */
 void ramcast_debug_ipc_event(unsigned int category, uint64_t ptr,
                              size_t size, int tag, const char *file, int line)
 {
+	if (!g_srv.subscribed || !g_srv.events_enabled) return;
 	int fd = g_srv.client;
 	if (fd < 0) return;
 

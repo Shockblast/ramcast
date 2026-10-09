@@ -68,7 +68,10 @@ TEST_SRCS := tests/test_ramcast.c \
 # Dreamcast-only test sources (SQ + KOS-specific, in tests/dreamcast/)
 DC_TEST_SRCS := tests/dreamcast/test_sq_bench.c \
                 tests/dreamcast/test_sq_stress.c \
-                tests/dreamcast/test_kos_coexistence.c
+                tests/dreamcast/test_kos_coexistence.c \
+                tests/dreamcast/test_hw_smoke.c \
+                tests/dreamcast/test_hello.c \
+                tests/dreamcast/test_screenonly.c
 
 # PC-compatible test sources (all multiplataforma tests)
 PC_TEST_SRCS := $(TEST_SRCS)
@@ -176,7 +179,10 @@ endif
 
 DEBUG_OBJS_PC   := $(addprefix $(BUILD_PC)/,$(DEBUG_OBJS))
 DEBUG_OBJS_PC32 := $(addprefix $(BUILD_PC32)/,$(DEBUG_OBJS))
-DEBUG_OBJS_HW   := $(addprefix $(BUILD_HW)/,$(DEBUG_OBJS))
+# IPC server (RAMView) is host-only (Linux: af_unix/TCP, pthread, poll) and
+# cannot compile under KOS. Exclude it from the Dreamcast debug lib; on DC the
+# weak stubs in debug_stubs.c keep the IPC hooks as no-ops.
+DEBUG_OBJS_HW   := $(addprefix $(BUILD_HW)/,$(filter-out src/debug/ipc.o,$(DEBUG_OBJS)))
 
 TARGET_DEBUG_PC   := $(LIB_DIR)/libramcast_debug_pc.a
 TARGET_DEBUG_PC32 := $(LIB_DIR)/libramcast_debug_pc32.a
