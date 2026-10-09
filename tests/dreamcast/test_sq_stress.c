@@ -1,5 +1,10 @@
 #include <stdio.h>
 #include <ramcast/ramcast.h>
+
+#ifdef PLATFORM_DREAMCAST
+#include "screen.h"
+#define printf tprintf
+#endif
 #include <arch/timer.h>
 
 #define STRESS_BUFFER_SIZE RAMCAST_MB(8) /* 8MB of RAM */
@@ -85,6 +90,9 @@ void run_sq_stress_test() {
 }
 
 int main() {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(10) });
 
 	printf("========== ramcast SQ Stress & Trap Test ==========\n");
@@ -92,6 +100,11 @@ int main() {
 	printf("==================================================\n");
 	
 	printf("\n[Infinite Loop for Log Reading]\n");
+#ifdef PLATFORM_DREAMCAST
+	screen_verdict(1, "test_sq_stress");
+	screen_halt();
+#else
 	while(1);
+#endif
 	return 0;
 }

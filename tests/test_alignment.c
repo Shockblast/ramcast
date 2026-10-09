@@ -3,6 +3,11 @@
 #include <assert.h>
 #include <ramcast/ramcast.h>
 
+#ifdef PLATFORM_DREAMCAST
+#include "dreamcast/screen.h"
+#define printf tprintf
+#endif
+
 /* Alignment test for SH-4 cache line efficiency */
 void test_alignment() {
 	printf("Testing SH-4 32-byte alignment...\n");
@@ -41,12 +46,20 @@ void test_alignment() {
 }
 
 int main() {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_KB(512) }); /* Enough for alignment tests */
 	printf("========== ramcast Alignment Tests ==========\n");
 	test_alignment();
 	printf("============================================\n");
 	printf("ALIGNMENT VERIFIED FOR SH-4!\n");
 	printf("\n[Infinite Loop for Log Reading]\n");
+#ifdef PLATFORM_DREAMCAST
+	screen_verdict(1, "test_alignment");
+	screen_halt();
+#else
 	while(1);
+#endif
 	return 0;
 }

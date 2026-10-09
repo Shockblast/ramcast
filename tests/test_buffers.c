@@ -3,6 +3,11 @@
 #include <assert.h>
 #include <ramcast/ramcast.h>
 
+#ifdef PLATFORM_DREAMCAST
+#include "dreamcast/screen.h"
+#define printf tprintf
+#endif
+
 static int tests_run = 0;
 static int tests_passed = 0;
 static int heap_initialized = 0;
@@ -353,6 +358,9 @@ static void test_tags_preserved(void)
 
 int main(void)
 {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	printf("\n===== RAMCAST BUFFER TESTS =====\n\n");
 
 	test_create_and_accessors();
@@ -374,11 +382,19 @@ int main(void)
 		printf("ALL BUFFER TESTS PASSED!\n");
 #ifdef PLATFORM_LINUX
 		return 0;
+#elif defined(PLATFORM_DREAMCAST)
+		screen_verdict(1, "test_buffers");
+		screen_halt();
+		return 0;
 #else
 		while (1);
 #endif
 	} else {
 		printf("SOME TESTS FAILED!\n");
+#ifdef PLATFORM_DREAMCAST
+		screen_verdict(0, "test_buffers");
+		screen_halt();
+#endif
 		return 1;
 	}
 }

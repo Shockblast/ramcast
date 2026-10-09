@@ -2,7 +2,15 @@
 #include <string.h>
 #include <ramcast/ramcast.h>
 
+#ifdef PLATFORM_DREAMCAST
+#include "../tests/dreamcast/screen.h"
+#define printf tprintf
+#endif
+
 int main(void) {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	printf("=== ramcast Demo ===\n\n");
 
 	/* Init — auto-size pool, 1MB managed heap */
@@ -101,6 +109,10 @@ int main(void) {
 
 	printf("\n=== Demo OK ===\n");
 #ifdef PLATFORM_LINUX
+	return 0;
+#elif defined(PLATFORM_DREAMCAST)
+	screen_verdict(1, "demo");
+	screen_halt();
 	return 0;
 #else
 	while (1);

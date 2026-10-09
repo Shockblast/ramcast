@@ -4,6 +4,11 @@
 #include <ramcast/ramcast.h>
 
 #ifdef PLATFORM_DREAMCAST
+#include "dreamcast/screen.h"
+#define printf tprintf
+#endif
+
+#ifdef PLATFORM_DREAMCAST
 #include <malloc.h>
 #endif
 
@@ -22,6 +27,9 @@ void print_kos_stats() {
 }
 
 int main(int argc, char **argv) {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	printf("--- ramcast External Pressure Test ---\n");
 	print_kos_stats();
 
@@ -72,6 +80,11 @@ int main(int argc, char **argv) {
 	print_kos_stats();
 
 	printf("Test complete. Spinning...\n");
+#ifdef PLATFORM_DREAMCAST
+	screen_verdict(1, "test_external_pressure");
+	screen_halt();
+#else
 	while(1);
+#endif
 	return 0;
 }

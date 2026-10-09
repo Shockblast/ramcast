@@ -194,6 +194,30 @@ The protocol (versioned, platform-agnostic) lives in
 when the GUI polls (no background push); per-alloc events are disabled
 because no host consumes them.
 
+### 6. On-device testing (Dreamcast + SD/Dreamshell)
+
+Serial is unavailable on real hardware, so every DC test and the demo
+mirror their output to the screen (`tests/dreamcast/screen.h`: 640x480
+framebuffer + minifont, no dbgio/FS contention with Dreamshell):
+
+```bash
+./ramcast all            # builds lib + bin/dreamcast/*.elf + *.bin + demo
+```
+
+Copy `bin/dreamcast/*.bin` to the SD card and launch each from
+Dreamshell's filemanager (`make test-bin` rebuilds just the binaries). Every test shows live progress, ends with a
+green `PASS` / red `FAIL` banner, waits for START on the controller,
+then holds the report on screen until reset. Suggested order:
+`test_ramcast` → `test_kos_coexistence` → SQ benches → rest.
+
+> **Dreamshell: use the `.bin` files, not `.elf`.** Build them with
+> `make test-bin` (needs KOS). The filemanager runs `.elf` *in-process*
+> inside the live Dreamshell OS (its `exec -e` calls your `main` as a
+> function: stdout can block, video re-init can hang, and the RAM audit
+> starves resident threads). `.bin` (`exec -b` → `arch_exec`) takes over
+> the machine cleanly, exactly like an emulator boot. At the end, hold
+> A+B+X+Y+START ~0.5s to reboot back to the Dreamshell menu.
+
 | Command | Description |
 |---|---|
 | `make test_client` | Builds the instrumented sample app `test_ramcast_client` |

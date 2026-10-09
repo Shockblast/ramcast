@@ -3,6 +3,11 @@
 #include <assert.h>
 #include <ramcast/ramcast.h>
 
+#ifdef PLATFORM_DREAMCAST
+#include "dreamcast/screen.h"
+#define printf tprintf
+#endif
+
 #define STRESS_ITERATIONS 1000
 #define MAX_POINTERS 100
 
@@ -43,6 +48,9 @@ void test_managed_stress() {
 
 
 int main() {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(2) }); /* 2MB for stress testing */
 	
 	/* Seed with hardware timer for unique results each run */
@@ -53,6 +61,11 @@ int main() {
 	printf("=========================================\n");
 	printf("STRESS TEST PASSED!\n");
 	printf("\n[Infinite Loop for Log Reading]\n");
+#ifdef PLATFORM_DREAMCAST
+	screen_verdict(1, "test_stress");
+	screen_halt();
+#else
 	while(1);
+#endif
 	return 0;
 }

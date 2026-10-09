@@ -3,6 +3,11 @@
 #include <string.h>
 #include <ramcast/ramcast.h>
 
+#ifdef PLATFORM_DREAMCAST
+#include "dreamcast/screen.h"
+#define printf tprintf
+#endif
+
 void test_initialization() {
 	printf("Testing Initialization...\n");
 	Mem_Init(&(MemConfig){0});
@@ -72,6 +77,9 @@ void test_guards() {
 }
 
 int main() {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	printf("========== ramcast Unit Tests ==========\n");
 	
 	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(1) });
@@ -85,6 +93,11 @@ int main() {
 	printf("ALL TESTS PASSED SUCCESSFULLY!\n");
 	
 	printf("\n[Infinite Loop for Log Reading]\n");
+#ifdef PLATFORM_DREAMCAST
+	screen_verdict(1, "test_ramcast");
+	screen_halt();
+#else
 	while(1);
+#endif
 	return 0;
 }

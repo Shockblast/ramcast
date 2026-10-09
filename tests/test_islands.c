@@ -3,6 +3,11 @@
 #include <assert.h>
 #include <ramcast/ramcast.h>
 
+#ifdef PLATFORM_DREAMCAST
+#include "dreamcast/screen.h"
+#define printf tprintf
+#endif
+
 void test_island_contiguity() {
 	printf("Testing Sequential Island Contiguity...\n");
 	
@@ -51,6 +56,9 @@ void test_adaptive_fallback() {
 }
 
 int main() {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	Mem_Init(&(MemConfig){0});
 	printf("========== ramcast Island Logic Tests ==========\n");
 	test_island_contiguity();
@@ -58,6 +66,11 @@ int main() {
 	printf("==============================================\n");
 	printf("ISLAND LOGIC VERIFIED!\n");
 	printf("\n[Infinite Loop for Log Reading]\n");
+#ifdef PLATFORM_DREAMCAST
+	screen_verdict(1, "test_islands");
+	screen_halt();
+#else
 	while(1);
+#endif
 	return 0;
 }

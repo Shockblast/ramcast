@@ -2,7 +2,15 @@
 #include <assert.h>
 #include <ramcast/ramcast.h>
 
+#ifdef PLATFORM_DREAMCAST
+#include "dreamcast/screen.h"
+#define printf tprintf
+#endif
+
 int main() {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	printf("========== ramcast Stack Config Test ==========\n");
 
 	/* Verify Default */
@@ -27,6 +35,11 @@ int main() {
 	printf("STACK CONFIG TEST PASSED!\n");
 	
 	printf("\n[Infinite Loop for Log Reading]\n");
+#ifdef PLATFORM_DREAMCAST
+	screen_verdict(1, "test_stack_config");
+	screen_halt();
+#else
 	while(1);
+#endif
 	return 0;
 }

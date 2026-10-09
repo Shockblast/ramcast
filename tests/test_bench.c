@@ -3,6 +3,11 @@
 #include <string.h>
 #include <ramcast/ramcast.h>
 
+#ifdef PLATFORM_DREAMCAST
+#include "dreamcast/screen.h"
+#define printf tprintf
+#endif
+
 #define BENCH_ITERATIONS 100
 
 void benchmark_transfer(size_t size) {
@@ -51,6 +56,9 @@ void benchmark_transfer(size_t size) {
 }
 
 int main() {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(25) });
 	printf("========== ramcast Performance Benchmarks ==========\n");
 	
@@ -63,6 +71,11 @@ int main() {
 	
 	printf("==================================================\n");
 	printf("\n[Infinite Loop for Log Reading]\n");
+#ifdef PLATFORM_DREAMCAST
+	screen_verdict(1, "test_bench");
+	screen_halt();
+#else
 	while(1);
+#endif
 	return 0;
 }
