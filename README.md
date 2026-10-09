@@ -190,8 +190,9 @@ scripts/run_ramview_demo.sh gui
 
 The protocol (versioned, platform-agnostic) lives in
 `include/ramcast/internal/ipc_proto.h`; the host client is
-`tools/ramview/ramview_client.h`. See `PLAN_RAMVIEW.md` for design and known
-limitations.
+`tools/ramview/ramview_client.h`. The server streams metrics/tree only
+when the GUI polls (no background push); per-alloc events are disabled
+because no host consumes them.
 
 | Command | Description |
 |---|---|
