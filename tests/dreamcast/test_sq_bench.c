@@ -1,6 +1,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <ramcast/ramcast.h>
+
+#ifdef PLATFORM_DREAMCAST
+#include "screen.h"
+#define printf tprintf
+#endif
 #include <arch/timer.h>
 
 /* Use non-standard KOS includes for timer precision if needed, but arch/timer is fine */
@@ -18,13 +23,16 @@
 
 void print_bar(double val, double max, const char *color) {
 	int width = 30;
-	int fill = (int)((val / max) * width);
-	printf("%s[", color);
-	for(int i=0; i<width; i++) {
-		if (i < fill) printf("=");
-		else printf(" ");
-	}
-	printf("]%s", C_RESET);
+	int fill = (max > 0) ? (int)((val / max) * width) : 0;
+	if (fill < 0) fill = 0;
+	if (fill > width) fill = width;
+	/* Single printf: per-char printfs would each land on their own
+	 * line on the on-screen console (printf -> tprintf). */
+	char bar[32];
+	memset(bar, '=', (size_t)fill);
+	memset(bar + fill, ' ', (size_t)(width - fill));
+	bar[width] = '\0';
+	printf("%s[%s]%s", color, bar, C_RESET);
 }
 
 void run_benchmark() {
@@ -114,6 +122,9 @@ void run_benchmark() {
 }
 
 int main() {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	Mem_Init(&(MemConfig){0});
 	
 	printf("\n" C_BOLD "========== ramcast Performance Benchmark ==========" C_RESET "\n");
@@ -129,6 +140,11 @@ int main() {
 	printf(C_BOLD "\n===================================================\n" C_RESET);
 	
 	/* Stall for screenshot */
+#ifdef PLATFORM_DREAMCAST
+	screen_verdict(1, "test_sq_bench");
+	screen_halt();
+#else
 	while(1);
+#endif
 	return 0;
 }

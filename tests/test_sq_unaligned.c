@@ -3,6 +3,11 @@
 #include <stdint.h>
 #include <ramcast/ramcast.h>
 
+#ifdef PLATFORM_DREAMCAST
+#include "dreamcast/screen.h"
+#define printf tprintf
+#endif
+
 static int failures = 0;
 
 #define CHECK(cond, msg) do { \
@@ -20,6 +25,24 @@ static int check_zero(const void *buf, size_t size) {
 	const uint8_t *p = (const uint8_t *)buf;
 	for (size_t i = 0; i < size; i++)
 		if (p[i] != 0) return 0;
+	return 1;
+}
+
+/* NOTE (SH-4): misaligned *word* loads/stores fault in hardware, so the
+ * tests below never dereference misaligned uint32_t/uint16_t pointers.
+ * Misaligned destinations are verified byte-wise against the expected
+ * little-endian value stream (what the byte fallback must emit). */
+static int check_u32_stream(const uint8_t *p, uint32_t val, size_t count) {
+	const uint8_t *v = (const uint8_t *)&val;
+	for (size_t i = 0; i < count * 4; i++)
+		if (p[i] != v[i & 3]) return 0;
+	return 1;
+}
+
+static int check_u16_stream(const uint8_t *p, uint16_t val, size_t count) {
+	const uint8_t *v = (const uint8_t *)&val;
+	for (size_t i = 0; i < count * 2; i++)
+		if (p[i] != v[i & 1]) return 0;
 	return 1;
 }
 
@@ -88,33 +111,99 @@ static void test_T7(void) {
 }
 
 static void test_T10(void) {
-	printf("T10: Mem_Set32 offset=1 size=256 val=0xDEADBEEF...\n");
-	uint8_t raw[256 + 64];
+	printf("T10: Mem_Set32 count=65 (SQ + tail) + misaligned dest...\n");
+	/* Aligned dest, odd count: 64 via SQ path, 1 via tail. Verifiable
+	 * with word reads (aligned, HW-safe). */
+	uint32_t abuf[65];
+	printf("  abuf=%p align=%lu\n", (void*)abuf,
+	       (unsigned long)((uintptr_t)abuf & 31));
+	Mem_Set32(abuf, 0xDEADBEEF, 65);
+	{
+		int shown = 0;
+		for (int i = 0; i < 65; i++) {
+			if (abuf[i] != 0xDEADBEEF) {
+				failures++;
+				if (shown < 8) {
+					printf("  FAIL: i=%d got=0x%08x\n",
+					       i, (unsigned int)abuf[i]);
+					shown++;
+				}
+			}
+		}
+		if (failures && shown)
+			printf("  (...+%d more)\n", failures - shown);
+	}
+	/* Misaligned dest: byte fallback. Verify byte-wise (a misaligned
+	 * word read would fault on SH-4). */
+	uint8_t raw[64 + 8];
 	fill_pattern(raw, sizeof(raw), 0x00);
-	uint32_t *buf = (uint32_t *)(raw + 1);
-	Mem_Set32(buf, 0xDEADBEEF, 64);
-	for (int i = 0; i < 64; i++)
-		CHECK(buf[i] == 0xDEADBEEF, "value mismatch");
+	Mem_Set32(raw + 1, 0xDEADBEEF, 4);
+	CHECK(check_u32_stream(raw + 1, 0xDEADBEEF, 4), "byte stream mismatch");
+	CHECK(raw[0] == 0x00, "wrote before start");
+	CHECK(raw[1 + 16] == 0x00, "wrote past end");
+	/* Same 65-value fill on a managed-heap buffer: isolates stack vs
+	 * heap (cache/TLB behavior may differ). */
+	{
+		uint32_t *hbuf = (uint32_t *)Mem_Alloc(65 * 4);
+		if (hbuf) {
+			printf("  hbuf=%p align=%lu\n", (void*)hbuf,
+			       (unsigned long)((uintptr_t)hbuf & 31));
+			Mem_Set32(hbuf, 0xDEADBEEF, 65);
+			int hshown = 0, hfails = 0;
+			for (int i = 0; i < 65; i++) {
+				if (hbuf[i] != 0xDEADBEEF) {
+					hfails++;
+					if (hshown < 8) {
+						printf("  HFAIL: i=%d got=0x%08x\n",
+						       i, (unsigned int)hbuf[i]);
+						hshown++;
+					}
+				}
+			}
+			if (hfails)
+				printf("  heap: %d/65 wrong\n", hfails);
+			else
+				printf("  heap: 65/65 ok\n");
+#ifdef PLATFORM_DREAMCAST
+			/* P2 (uncached alias) readback: if P2 shows val while P1
+			 * shows 0, the SQ landed in RAM and P1 is reading stale
+			 * cache (OCBI problem). If P2 also shows 0, the SQ never
+			 * landed (flush/QACR problem). */
+			{
+				volatile uint32_t *p2 =
+					(volatile uint32_t *)((uintptr_t)hbuf | 0x20000000u);
+				tprintf("  P2: [0]=0x%08x [5]=0x%08x [32]=0x%08x\n",
+					(unsigned int)p2[0], (unsigned int)p2[5],
+					(unsigned int)p2[32]);
+			}
+#endif
+			failures += hfails ? 1 : 0;
+			Mem_Free(hbuf);
+		}
+	}
 }
 
 static void test_T11(void) {
-	printf("T11: Mem_Set32 offset=2 size=16 val=0xCAFE...\n");
-	uint8_t raw[16 + 64];
-	fill_pattern(raw, sizeof(raw), 0x00);
-	uint32_t *buf = (uint32_t *)(raw + 2);
-	Mem_Set32(buf, 0xCAFE, 4);
-	for (int i = 0; i < 4; i++)
-		CHECK(buf[i] == 0xCAFE, "value mismatch");
+	printf("T11: Mem_Set32 count=13 (scalar body + tail), aligned...\n");
+	uint32_t abuf[13];
+	Mem_Set32(abuf, 0xCAFE, 13);
+	for (int i = 0; i < 13; i++)
+		CHECK(abuf[i] == 0xCAFE, "value mismatch");
 }
 
 static void test_T12(void) {
-	printf("T12: Mem_Set16 offset=3 size=16 val=0xBEEF...\n");
-	uint8_t raw[16 + 64];
+	printf("T12: Mem_Set16 count=7 (packed + remainder) + odd dest...\n");
+	uint16_t abuf[7];
+	Mem_Set16(abuf, 0xBEEF, 7);
+	for (int i = 0; i < 7; i++)
+		CHECK(abuf[i] == 0xBEEF, "value mismatch");
+	/* Odd dest: byte fallback, verified byte-wise. */
+	uint8_t raw[16 + 8];
 	fill_pattern(raw, sizeof(raw), 0x00);
-	uint16_t *buf = (uint16_t *)(raw + 3);
-	Mem_Set16(buf, 0xBEEF, 8);
-	for (int i = 0; i < 8; i++)
-		CHECK(buf[i] == 0xBEEF, "value mismatch");
+	Mem_Set16(raw + 3, 0xBEEF, 4);
+	CHECK(check_u16_stream(raw + 3, 0xBEEF, 4), "byte stream mismatch");
+	CHECK(raw[2] == 0x00, "wrote before start");
+	CHECK(raw[3 + 8] == 0x00, "wrote past end");
 }
 
 static void test_T13(void) {
@@ -130,6 +219,9 @@ static void test_T13(void) {
 }
 
 int main(void) {
+#ifdef PLATFORM_DREAMCAST
+	screen_init();
+#endif
 	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(2) });
 
 	printf("========== SQ Unaligned Tests ==========\n");
@@ -153,6 +245,11 @@ int main(void) {
 		printf("%d TEST(S) FAILED!\n", failures);
 
 	printf("\n[Infinite Loop for Log Reading]\n");
+#ifdef PLATFORM_DREAMCAST
+	screen_verdict(failures == 0, "test_sq_unaligned");
+	screen_halt();
+#else
 	while(1);
+#endif
 	return failures ? 1 : 0;
 }
