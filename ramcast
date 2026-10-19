@@ -3,9 +3,13 @@
 set -e
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
 
-# Config
+# Config (env overrides win: save before sourcing config.sh defaults)
+_ENV_COMPILE_HOST="${COMPILE_HOST:-}"
 if [ -f "$SCRIPT_DIR/config.sh" ]; then
 	source "$SCRIPT_DIR/config.sh"
+fi
+if [ -n "$_ENV_COMPILE_HOST" ]; then
+	COMPILE_HOST="$_ENV_COMPILE_HOST"
 fi
 
 # Colors
@@ -14,6 +18,50 @@ print_header()  { echo -e "${GREEN}===> $1${NC}"; }
 print_error()   { echo -e "${RED}ERROR: $1${NC}"; }
 print_warning() { echo -e "${YELLOW}WARNING: $1${NC}"; }
 print_info()    { echo -e "${BLUE}INFO: $1${NC}"; }
+
+# --- KOS toolchain resolution (host vs container) ---
+has_host_kos() {
+	[ -n "${KOS_BASE:-}" ] && command -v sh-elf-gcc >/dev/null 2>&1
+}
+
+is_container_running() {
+	command -v podman >/dev/null 2>&1 || return 1
+	[ -n "${CONTAINER_NAME:-}" ] || return 1
+	podman ps --format "{{.Names}}" 2>/dev/null | grep -qx "${CONTAINER_NAME}"
+}
+
+kos_error_no_toolchain() {
+	print_error "No KOS toolchain found (host or container)."
+	echo "  Host:      source <kos>/environ.sh (needs KOS_BASE + sh-elf-gcc in PATH)"
+	echo "             then: COMPILE_HOST=1 ./ramcast dc"
+	echo "  Container: start container (podman start $CONTAINER_NAME)"
+	echo "             then: ./ramcast dc   (COMPILE_HOST=0)"
+	exit 1
+}
+
+# Decides where DC targets (dc/test/example/install-dreamcast) compile:
+#   COMPILE_HOST=1 -> host forced, error if no host KOS.
+#   COMPILE_HOST=0 -> container preferred, host KOS fallback, error if neither.
+ensure_dc_env() {
+	if [ "${COMPILE_HOST:-0}" = "1" ]; then
+		if has_host_kos; then
+			return 0
+		fi
+		print_error "COMPILE_HOST=1 but no KOS toolchain on host."
+		echo "  KOS_BASE=${KOS_BASE:-<unset>}"
+		echo "  Fix: source <kos>/environ.sh so KOS_BASE is set and sh-elf-gcc is in PATH."
+		exit 1
+	fi
+	if is_container_running; then
+		return 0
+	fi
+	if has_host_kos; then
+		print_warning "Container '$CONTAINER_NAME' not running — using host KOS (KOS_BASE=$KOS_BASE)."
+		COMPILE_HOST=1
+		return 0
+	fi
+	kos_error_no_toolchain
+}
 
 show_help() {
 	cat <<'EOF'
@@ -52,7 +100,8 @@ Options:
   --debug          Build with debug symbols
   --verbose        Verbose make output
 
-Compile location is set in config.sh via COMPILE_HOST (0=container, 1=host).
+Compile location is set in config.sh via COMPILE_HOST (0=container w/ host fallback, 1=host).
+DC targets (dc/test/example/install-dreamcast): container preferred, host KOS fallback.
 Override at runtime: COMPILE_HOST=1 ./ramcast pc32
 
 Examples:
@@ -74,18 +123,21 @@ run_make() {
 
 # --- Tasks ---
 task_test() {
+	ensure_dc_env
 	print_header "Building DC test binaries..."
 	run_make test
 	print_header "Done! Binaries in bin/dreamcast/."
 }
 
 task_example() {
+	ensure_dc_env
 	print_header "Building example..."
 	run_make example
 	print_header "Done! Run with: bin/dreamcast/demo.elf"
 }
 
 task_dc() {
+	ensure_dc_env
 	print_header "Building DC library + debug companion..."
 	run_make debug_dc
 	print_header "Done!"
@@ -150,18 +202,21 @@ task_ramview() {
 }
 
 task_all() {
+	ensure_dc_env
 	print_header "Building everything..."
 	run_make all
 	print_header "Full build complete!"
 }
 
 task_install() {
+	ensure_dc_env
 	print_header "Installing ramcast (Dreamcast + Linux)..."
 	run_make install
 	print_header "Installation complete!"
 }
 
 task_install_dreamcast() {
+	ensure_dc_env
 	print_header "Installing Dreamcast library in KOS addons..."
 	run_make install_dreamcast
 	print_header "Dreamcast installation complete!"
@@ -180,12 +235,19 @@ task_install_linux32() {
 }
 
 task_uninstall() {
+	# Uninstall covers Linux too: prefer container, else host make
+	# (Makefile no-ops the DC part when KOS_BASE is unset).
+	if [ "${COMPILE_HOST:-0}" != "1" ] && ! is_container_running; then
+		print_info "Container '$CONTAINER_NAME' not running — uninstalling via host make."
+		COMPILE_HOST=1
+	fi
 	print_header "Uninstalling ramcast (Dreamcast + Linux)..."
 	run_make uninstall
 	print_header "Uninstall complete!"
 }
 
 task_uninstall_dreamcast() {
+	ensure_dc_env
 	print_header "Uninstalling Dreamcast library from KOS addons..."
 	run_make uninstall_dreamcast
 	print_header "Dreamcast uninstall complete!"
@@ -270,6 +332,18 @@ case "$CMD" in
 		echo "  CONTAINER_NAME:  $CONTAINER_NAME"
 		echo "  PROJECT_DIR:     $PROJECT_DIR"
 		echo "  COMPILE_HOST:    $COMPILE_HOST ($(if [ "$COMPILE_HOST" = "1" ]; then echo "host"; else echo "container"; fi))"
+		echo ""
+		echo "--- Toolchains (resolved) ---"
+		if has_host_kos; then
+			echo "  Host KOS:        yes (KOS_BASE=$KOS_BASE)"
+		else
+			echo "  Host KOS:        no (KOS_BASE=${KOS_BASE:-<unset>}, sh-elf-gcc missing)"
+		fi
+		if is_container_running; then
+			echo "  Container:       running ($CONTAINER_NAME)"
+		else
+			echo "  Container:       not running ($CONTAINER_NAME)"
+		fi
 		echo ""
 		echo "--- Build (config.mk) ---"
 		print_info "Run 'make config' for build settings"

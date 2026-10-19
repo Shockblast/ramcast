@@ -24,7 +24,8 @@ GDB_PORT="3263"
 
 # --- Workflow Configuration ---
 # Where the ramcast script runs 'make':
-#   0 = inside the podman container (default, requires KOS toolchain)
-#   1 = on the host (requires gcc, ar, optionally gcc-multilib for pc32)
+#   0 = container preferred, host KOS fallback for DC targets (default)
+#   1 = host forced (requires KOS_BASE + sh-elf-gcc for DC targets)
 # Override at runtime: COMPILE_HOST=1 ./ramcast pc32
-COMPILE_HOST=0
+# Env override is respected (only defaults when unset).
+COMPILE_HOST="${COMPILE_HOST:-0}"

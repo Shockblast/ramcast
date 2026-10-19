@@ -593,10 +593,13 @@ uninstall_dreamcast:
 else
 
 install_dreamcast:
-	@echo "KOS toolchain not available. Install only works inside the KOS container."
+	@echo "KOS toolchain not available (KOS_BASE not set)."
+	@echo "Host: source <kos>/environ.sh, then make install_dreamcast"
+	@echo "Container: ./ramcast install-dreamcast (needs running 'KOSAIO' container)"
+	@exit 1
 
 uninstall_dreamcast:
-	@echo "KOS toolchain not available. Uninstall only works inside the KOS container."
+	@echo "KOS toolchain not available (KOS_BASE not set, nothing to remove)."
 
 endif
 
