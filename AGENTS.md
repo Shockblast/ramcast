@@ -1,268 +1,269 @@
-# AGENTS.md — Guía de IA para ramcast
+# AGENTS.md — AI Guide for ramcast
 
-## Visión general
+## Overview
 
-**ramcast** es un gestor de memoria de alto rendimiento para **Sega Dreamcast** (CPU SH-4). Licencia MIT. Autor: Daniel Espinosa (Shockblast). Usado en el port de Quake 2 (Makroncast).
+**ramcast** is a high-performance memory manager for **Sega Dreamcast** (SH-4 CPU). MIT license. Author: Daniel Espinosa (Shockblast). Used in the Quake 2 port (Makroncast).
 
-- **Lenguaje:** C99/C11 con extensiones GNU (`__attribute__`, `__builtin_expect`)
-- **Assembly:** SH-4 (`src/platform/dreamcast/core.S`) — instrucción `PREF` con workaround de errata
-- **Build:** GNU Make + script `./ramcast` (wrapper de podman para toolchain KOS)
-- **Testing:** programas C autocontenidos con `assert()` (sin framework externo)
-- **Dual-target:** Dreamcast (hardware real/emulador) + Linux (GDB/Valgrind)
+- **Language:** C99/C11 with GNU extensions (`__attribute__`, `__builtin_expect`)
+- **Assembly:** SH-4 (`src/platform/dreamcast/core.S`) — `PREF` instruction with errata workaround
+- **Build:** GNU Make + `./ramcast` script (podman wrapper for the KOS toolchain)
+- **Testing:** self-contained C programs with `assert()` (no external framework)
+- **Dual-target:** Dreamcast (real hardware/emulator) + Linux (GDB/Valgrind)
 
-**Propósito principal:** Reemplazar `malloc`/`free` con operaciones aceleradas por hardware usando **Store Queue (SQ)** del SH-4 (ráfagas de 32 bytes, write-combine, ~800 MB/s). Ni islas ("islands") son pools de memoria pre-carved con bump allocation O(1).
+**Main purpose:** Replace `malloc`/`free` with hardware-accelerated operations using the SH-4 **Store Queue (SQ)** (32-byte bursts, write-combine, ~800 MB/s). Islands are pre-carved memory pools with O(1) bump allocation.
 
 ## Build
 
-**Entry point recomendado:** `./ramcast pc` (para Linux 64-bit con debug companion).
+**Recommended entry point:** `./ramcast pc` (for 64-bit Linux with debug companion).
 
-**Targets principales:**
+**Main targets:**
 
-| Comando | Descripción |
+| Command | Description |
 |---|---|
 | `make pc` | Base library Linux 64-bit → `lib/libramcast_pc.a` |
 | `make debug_pc` | Base + debug companion → `lib/libramcast_pc.a` + `lib/libramcast_debug_pc.a` |
-| `make test_pc` | Compila y ejecuta tests en PC |
-| `make test_debug_pc` | Compila y ejecuta tests del debug companion |
-| `make demo_pc` | Compila y ejecuta demo |
-| `make test_ipc_pc` | Test de integración del servidor IPC |
-| `make test_client` | Compila la app de prueba `bin/linux/test_ramcast_client` |
-| `make ramview_cli` | Compila el cliente de consola RAMView (host) |
-| `make ramview_gui` | Compila la GUI RAMView (ImGui+SDL2, host; requiere `libsdl2-dev`) |
-| `make dc` / `make debug_dc` | Dreamcast (requiere KOS) → `lib/libramcast_dc.a` + debug |
-| `make config` | Muestra configuración actual |
-| `make check` | Verifica toolchain |
-| `make clean` | Elimina `build/`, `bin/`, `lib/` |
+| `make test_pc` | Build and run tests on PC |
+| `make test_debug_pc` | Build and run debug companion tests |
+| `make demo_pc` | Build and run demo |
+| `make test_ipc_pc` | IPC server integration test |
+| `make test_client` | Build the `bin/linux/test_ramcast_client` test app |
+| `make ramview_cli` | Build the RAMView console client (host) |
+| `make ramview_gui` | Build the RAMView GUI (ImGui+SDL2, host; requires `libsdl2-dev`) |
+| `make dc` / `make debug_dc` | Dreamcast (requires KOS) → `lib/libramcast_dc.a` + debug |
+| `make config` | Show current configuration |
+| `make check` | Verify toolchain |
+| `make clean` | Remove `build/`, `bin/`, `lib/` |
 
-**Flags de `config.mk`** (copiar de `config.mk.example`):
+**`config.mk` flags** (copy from `config.mk.example`):
 
-| Flag | Default | Descripción |
+| Flag | Default | Description |
 |---|---|---|
-| `BUILD` | `release` | `release` (`-O2`) o `debug` (`-O0 -g`) |
-| `USE_SH4ZAM` | `yes` | SH4ZAM memcpy en Dreamcast |
+| `BUILD` | `release` | `release` (`-O2`) or `debug` (`-O0 -g`) |
+| `USE_SH4ZAM` | `yes` | SH4ZAM memcpy on Dreamcast |
 | `USE_SQ` | `yes` | Store Queue writes (Dreamcast) |
-| `WITH_MEM_LOGGING` | `no` | Habilita `RAMCAST_LOG()` en librería base |
+| `WITH_MEM_LOGGING` | `no` | Enable `RAMCAST_LOG()` in the base library |
+| `RAMCAST_INTERNAL_KB` | `128` | Internal universe size in KB (use 512+ for debug-companion sessions) |
 
-**PC:** compila con `gcc` (nativo). **PC 32-bit:** `make pc32`, `make debug_pc32` (-m32). **Dreamcast:** `sh-elf-gcc` via KOS.
+**PC:** builds with `gcc` (native). **PC 32-bit:** `make pc32`, `make debug_pc32` (-m32). **Dreamcast:** `sh-elf-gcc` via KOS.
 
-La debug companion **siempre** compila con `WITH_MEM_LOGGING=1` (forzado en Makefile:250, 269, 295).
+The debug companion **always** builds with `WITH_MEM_LOGGING=1` (forced in the Makefile debug rules).
 
-## Estructura del código
+## Code structure
 
 ```
 include/ramcast/
-  ramcast.h              → master public header (incluye todo)
-  memory.h               → API pública: Mem_Alloc, Mem_Free, Mem_CreateIsland, etc.
-  ramcast_debug.h        → API del debug companion
-  internal/              → headers internos (types, cache, canary, lock, io, etc.)
-    buffer.h             → struct ramcast_buffer_s, tipos de buffer
-  dreamcast/internal/    → headers específicos de Dreamcast (SH-4, cache 32B, IRQ lock)
-  linux/internal/        → headers específicos de Linux (pthread lock, cache emulada)
+  ramcast.h              → master public header (includes everything)
+  memory.h               → public API: Mem_Alloc, Mem_Free, Mem_CreateIsland, etc.
+  ramcast_debug.h        → debug companion API
+  internal/              → internal headers (types, cache, canary, lock, io, etc.)
+    buffer.h             → struct ramcast_buffer_s, buffer types
+  dreamcast/internal/    → Dreamcast-specific headers (SH-4, 32B cache, IRQ lock)
+  linux/internal/        → Linux-specific headers (pthread lock, emulated cache)
 src/
-  core.c                 → estado global + Mem_Init + Internal Island (1MB)
-  island.c               → create/alloc/clear/erase/destroy de islas + lock/unlock
-  buffer.c               → API de buffers con nombre (STATIC/DYNAMIC)
-  region.c               → API de regiones con nombre (desglose jerárquico, Fase 2)
+  core.c                 → global state + Mem_Init + Internal Island (configurable, default 128 KB)
+  island.c               → island create/alloc/clear/erase/destroy + lock/unlock
+  buffer.c               → named buffer API (STATIC/DYNAMIC)
+  region.c               → named region API (hierarchical breakdown, Phase 2)
   managed.c              → managed heap: alloc/free/realloc/tags (doubly-linked free-list, first-fit)
-  stats.c                → Mem_Stats, Mem_DumpMap, Mem_Check (integridad completa)
-  debug_stubs.c          → stubs débiles no-op para todos los hooks de debug
-  debug/                 → implementaciones fuertes del debug companion
-    debug.c              → hooks de ciclo de vida
-    log.c                → sistema de logging (niveles, salidas múltiples)
+  stats.c                → Mem_Stats, Mem_DumpMap, Mem_Check (full integrity)
+  debug_stubs.c          → weak no-op stubs for all debug hooks
+  debug/                 → strong debug companion implementations
+    debug.c              → lifecycle hooks
+    log.c                → logging system (levels, multiple outputs)
     canary.c             → canary write/verify/report
-    track.c              → tracking de alloc/free (hash table 65536 buckets)
+    track.c              → alloc/free tracking (8192-bucket hash table)
     crash.c              → post-mortem crash dump
-    guard.c              → verificación de guards en islas
-    snapshot.c           → Mem_DebugSnapshot: core dump binario (PC)
-    ipc.c                → servidor IPC (RAMView): socket Unix/TCP, métricas/eventos, control; handler GET_TREE (Fase 2: árbol jerárquico de regiones con nombre)
+    guard.c              → island guard verification
+    snapshot.c           → Mem_DebugSnapshot: binary core dump (PC)
+    ipc.c                → IPC server (RAMView): Unix/TCP socket, metrics/events, control; GET_TREE handler (Phase 2: hierarchical named-region tree)
   platform/
-    dispatch.c           → ruteo platform_mem_* → dc_* o linux_* (#ifdef PLATFORM_*)
+    dispatch.c           → platform_mem_* routing → dc_* or linux_* (#ifdef PLATFORM_*)
     dreamcast/           → sbrk, IRQ lock, SQ hardware, SH-4 asm
-    linux/               → posix_memalign, pthread mutex, fallbacks memset/memcpy
-tests/                   → tests multiplataforma
-tests/dreamcast/         → tests solo Dreamcast
-examples/demo.c          → demo de todas las features
-docs/API.md              → referencia de API
-docs/PORTING.md          → guía de port a nuevas plataformas
+    linux/               → posix_memalign, pthread mutex, memset/memcpy fallbacks
+tests/                   → multiplatform tests
+tests/dreamcast/         → Dreamcast-only tests
+examples/demo.c          → demo of all features
+docs/API.md              → API reference
+docs/PORTING.md          → guide for porting to new platforms
 ```
 
-## Convenciones
+## Conventions
 
 **Naming:**
-- API pública: `Mem_*` (ej. `Mem_Alloc`, `Mem_CreateIsland`)
-- Tipos: `ramcast_*_t` (ej. `ramcast_island_t`, `ramcast_block_t`)
-- Estructuras internas: `ramcast_*_s` (ej. `ramcast_island_s`)
-- Constantes: `RAMCAST_*` (macros), `RC_*` (alias públicos), `RC_TAG_*`
-- Funciones internas de plataforma: `dc_*` (Dreamcast), `linux_*` (Linux)
-- Dispatch: `platform_*` (ej. `platform_mem_reserve`)
-- Debug interno: `ramcast_debug_*`
-- Archivos: `snake_case.c`
+- Public API: `Mem_*` (e.g. `Mem_Alloc`, `Mem_CreateIsland`)
+- Types: `ramcast_*_t` (e.g. `ramcast_island_t`, `ramcast_block_t`)
+- Internal structs: `ramcast_*_s` (e.g. `ramcast_island_s`)
+- Constants: `RAMCAST_*` (macros), `RC_*` (public aliases), `RC_TAG_*`
+- Internal platform functions: `dc_*` (Dreamcast), `linux_*` (Linux)
+- Dispatch: `platform_*` (e.g. `platform_mem_reserve`)
+- Internal debug: `ramcast_debug_*`
+- Files: `snake_case.c`
 - Include guards: `RAMCAST_<PATH>_H`
 
-**Código:**
-- Alineación a 32 bytes obligatoria (`RAMCAST_ALIGNAS_SIZE(32)`)
+**Code:**
+- Mandatory 32-byte alignment (`RAMCAST_ALIGNAS_SIZE(32)`)
 - Branch prediction: `RAMCAST_LIKELY(x)`, `RAMCAST_UNLIKELY(x)` → `__builtin_expect`
-- Atributos: `RAMCAST_ATTR_HOT`, `RAMCAST_ATTR_COLD`, `RAMCAST_ATTR_MALLOC`, `RAMCAST_ATTR_NORETURN`
-- Inline: `RAMCAST_INLINE` para funciones inline estáticas
+- Attributes: `RAMCAST_ATTR_HOT`, `RAMCAST_ATTR_COLD`, `RAMCAST_ATTR_MALLOC`, `RAMCAST_ATTR_NORETURN`
+- Inline: `RAMCAST_INLINE` for static inline functions
 - Sizes: `RAMCAST_KB(x)`, `RAMCAST_MB(x)`
 
-**Include para usuarios:** solo `#include <ramcast.h>`. Los headers internos no deben usarse directamente.
+**User include:** only `#include <ramcast.h>`. Internal headers must not be used directly.
 
-**Backward compat:** hay aliases legacy (`mem_island_t` → `ramcast_island_t`, `ISL_STATIC` → `RAMCAST_ISL_STATIC`, etc.). En código nuevo, usar los nombres `ramcast_*` y `RC_*`.
+**Backward compat:** there are legacy aliases (`mem_island_t` → `ramcast_island_t`, `ISL_STATIC` → `RAMCAST_ISL_STATIC`, etc.). In new code, use the `ramcast_*` and `RC_*` names.
 
-**Auto-init:** `Mem_Alloc` y `Mem_CreateIsland` llaman a `Mem_Init` automáticamente si no se ha inicializado.
+**Auto-init:** `Mem_Alloc` and `Mem_CreateIsland` call `Mem_Init` automatically if not initialized.
 
-## Patrones arquitectónicos
+## Architectural patterns
 
 ### 1. Weak/Strong Override (Debug Companion)
-- **Base library** (`src/debug_stubs.c`): define todos los hooks de debug como `__attribute__((weak))` no-ops
-- **Debug companion** (`src/debug/*.c`): define implementaciones fuertes que sobreescriben los stubs al linkear
-- **Resultado:** cero overhead cuando no se linkea la debug lib. Overhead solo para quienes linkean `-lramcast_debug`
+- **Base library** (`src/debug_stubs.c`): defines all debug hooks as `__attribute__((weak))` no-ops
+- **Debug companion** (`src/debug/*.c`): defines strong implementations that override the stubs at link time
+- **Result:** zero overhead when the debug lib is not linked. Overhead only for those who link `-lramcast_debug`
 
 ### 2. Platform Dispatch
-- `src/platform/dispatch.c` usa `#ifdef PLATFORM_DREAMCAST` / `PLATFORM_LINUX` para rutear a la implementación correcta
-- Cada plataforma tiene su propio directorio con implementaciones
+- `src/platform/dispatch.c` uses `#ifdef PLATFORM_DREAMCAST` / `PLATFORM_LINUX` to route to the right implementation
+- Each platform has its own directory with implementations
 
 ### 3. Head/Body/Tail (SQ Operations)
-- Operaciones SQ requieren alineación a 32 bytes
-- Parte no alineada inicial (head) → ops estándar
-- Cuerpo alineado (body) → ráfagas SQ
-- Parte final no alineada (tail) → ops estándar
+- SQ operations require 32-byte alignment
+- Unaligned leading part (head) → standard ops
+- Aligned body (body) → SQ bursts
+- Unaligned trailing part (tail) → standard ops
 
-### 4. Magic/Sentinel (Detección de Corrupción)
-- Cada bloque managed tiene `RAMCAST_BLOCK_MAGIC` (0x4D454D42) y `RAMCAST_BLOCK_SENTINEL` (0xDEADBEEF)
-- `Mem_Check()` verifica magia, sentinel, canario y linkage
+### 4. Magic/Sentinel (Corruption Detection)
+- Every managed block has `RAMCAST_BLOCK_MAGIC` (0x4D454D42) and `RAMCAST_BLOCK_SENTINEL` (0xDEADBEEF)
+- `Mem_Check()` verifies magic, sentinel, canary and linkage
 
 ### 5. Doubly-linked Free-list + First-fit
-- Managed heap usa lista doblemente enlazada
-- First-fit para asignación
-- Coalescing de bloques libres adyacentes al liberar
+- Managed heap uses a doubly-linked list
+- First-fit for allocation
+- Coalescing of adjacent free blocks on free
 
-### 6. Lock Recursivo
-- Debug functions internos pueden llamar API pública que también lockea
-- Solución: recursive mutex en Linux (pthread), IRQ-depth counter en Dreamcast
+### 6. Recursive Lock
+- Internal debug functions may call public API that also locks
+- Solution: recursive mutex on Linux (pthread), IRQ-depth counter on Dreamcast
 
-## Estado Global
+## Global State
 
-Definido en `src/core.c`, declarado en `include/ramcast/internal/types.h`:
+Defined in `src/core.c`, declared in `include/ramcast/internal/types.h`:
 
 ```c
-extern uint8_t *ramcast_pool;                 // pool de memoria raw
-extern size_t ramcast_pool_total;             // tamaño total del pool
-extern uint8_t *ramcast_current_floor;        // bump pointer para carving de islas
-extern struct ramcast_island_s *ramcast_island_head;  // lista enlazada de islas
+extern uint8_t *ramcast_pool;                 // raw memory pool
+extern size_t ramcast_pool_total;             // total pool size
+extern uint8_t *ramcast_current_floor;        // bump pointer for island carving
+extern struct ramcast_island_s *ramcast_island_head;  // island linked list
 extern struct ramcast_island_s *ramcast_island_tail;
-extern ramcast_block_t *ramcast_fast_head;    // cabeza de free-list del managed heap
-extern uint8_t *ramcast_managed_heap_end;     // fin de la isla System
-extern size_t ramcast_stack_margin;           // margen entre pool y stack
-extern int ramcast_dbg_flags;                 // bitmask de features de debug activas
+extern ramcast_block_t *ramcast_fast_head;    // managed heap free-list head
+extern uint8_t *ramcast_managed_heap_end;     // end of the System island
+extern size_t ramcast_stack_margin;           // margin between pool and stack
+extern int ramcast_dbg_flags;                 // bitmask of active debug features
 ```
 
-## Debug Companion — Arquitectura Completa
+## Debug Companion — Full Architecture
 
-### Principio de funcionamiento
+### How it works
 
-La librería base (`libramcast_pc.a`) contiene **stubs débiles** en `src/debug_stubs.c` para todas las funciones de debug. Son no-ops con `__attribute__((weak))`. Cuando se linkea `libramcast_debug_pc.a` (con `--whole-archive`), sus implementaciones fuertes sobreescriben los stubs. Esto permite **cero overhead cuando no se usa debug** y **máxima instrumentación cuando se necesita**.
+The base library (`libramcast_pc.a`) contains **weak stubs** in `src/debug_stubs.c` for all debug functions. They are no-ops with `__attribute__((weak))`. When `libramcast_debug_pc.a` is linked (with `--whole-archive`), its strong implementations override the stubs. This allows **zero overhead when debug is not used** and **maximum instrumentation when needed**.
 
-### Cómo linkear
+### How to link
 
 ```makefile
-# Debug activado (orden importa: debug lib primero con --whole-archive)
+# Debug enabled (order matters: debug lib first with --whole-archive)
 LDFLAGS += -Wl,--whole-archive -lramcast_debug_pc -Wl,--no-whole-archive -lramcast_pc -pthread
 
-# Sin debug (solo base)
+# No debug (base only)
 LDFLAGS += -lramcast_pc -pthread
 ```
 
-### Componentes
+### Components
 
-| Componente | Archivo | Flag | Descripción |
+| Component | File | Flag | Description |
 |---|---|---|---|
-| **Logging** | `src/debug/log.c` | `RAMCAST_DBG_LOGGING` (0x08) | Niveles `RC_DBG_NONE`→`RC_DBG_TRACE`, salida serial/archivo/callback |
-| **Canary** | `src/debug/canary.c` | `RAMCAST_DBG_CANARY` (0x01) | Escribe `0xDEADCAFE` al final de cada alloc; verifica en free + `Mem_DebugCheck` |
-| **Fill patterns** | `src/debug/debug.c` | `RAMCAST_DBG_FILL` (0x02) | `0xCD` en alloc (detecta lecturas sin init), `0xFA` en free (detecta use-after-free) |
-| **Tracker** | `src/debug/track.c` | `RAMCAST_DBG_TRACK` (0x04) | Hash table 65536 buckets, registra alloc/free con `__FILE__:__LINE__` para leak detection |
-| **Guard** | `src/debug/guard.c` | (siempre activo si linkeado) | Verifica guards alrededor de datos de islas |
-| **Crash dump** | `src/debug/crash.c` | (siempre activo si linkeado) | Snapshot completo del heap post-mortem |
+| **Logging** | `src/debug/log.c` | `RAMCAST_DBG_LOGGING` (0x08) | Levels `RC_DBG_NONE`→`RC_DBG_TRACE`, serial/file/callback output |
+| **Canary** | `src/debug/canary.c` | `RAMCAST_DBG_CANARY` (0x01) | Writes `0xDEADCAFE` at the end of each alloc; verifies on free + `Mem_DebugCheck` |
+| **Fill patterns** | `src/debug/debug.c` | `RAMCAST_DBG_FILL` (0x02) | `0xCD` on alloc (detects uninitialized reads), `0xFA` on free (detects use-after-free) |
+| **Tracker** | `src/debug/track.c` | `RAMCAST_DBG_TRACK` (0x04) | 8192-bucket hash table, records alloc/free with `__FILE__:__LINE__` for leak detection |
+| **Guard** | `src/debug/guard.c` | (always active if linked) | Verifies guards around island data |
+| **Crash dump** | `src/debug/crash.c` | (always active if linked) | Full post-mortem heap snapshot |
 
-### API pública del debug companion
+### Debug companion public API
 
 ```c
-void Mem_SetDebugLevel(int level);                    // niveles: RC_DBG_NONE..RC_DBG_TRACE
+void Mem_SetDebugLevel(int level);                    // levels: RC_DBG_NONE..RC_DBG_TRACE
 void Mem_SetDebugOutput(uint32_t flags);              // RC_DBG_OUT_SERIAL, RC_DBG_OUT_FILE, RC_DBG_OUT_BOTH
-void Mem_SetDebugFile(const char *path);              // ruta de archivo de log
-void Mem_SetDebugCallback(void (*fn)(int, const char*)); // callback personalizado
+void Mem_SetDebugFile(const char *path);              // log file path
+void Mem_SetDebugCallback(void (*fn)(int, const char*)); // custom callback
 
 void Mem_DebugCheck(void);           // full heap integrity scan + logging
-void Mem_DebugLeakReport(void);      // lista allocs no liberadas con file:line
-void Mem_DebugCanaryReport(void);    // reporta canaries corruptos
-void Mem_DebugCrashDump(void);       // snapshot completo: pool, islas, heap
+void Mem_DebugLeakReport(void);      // lists un-freed allocs with file:line
+void Mem_DebugCanaryReport(void);    // reports corrupted canaries
+void Mem_DebugCrashDump(void);       // full snapshot: pool, islands, heap
 ```
 
-### Stubs débiles (definidos en `src/debug_stubs.c`)
+### Weak stubs (defined in `src/debug_stubs.c`)
 
-Cada hook interno tiene su stub débil. Al añadir una feature nueva de debug:
-1. Añadir stub débil en `src/debug_stubs.c`
-2. Implementar la función fuerte en `src/debug/`
-3. Llamar al hook desde la librería base (managed.c, island.c, etc.)
+Each internal hook has its weak stub. When adding a new debug feature:
+1. Add a weak stub in `src/debug_stubs.c`
+2. Implement the strong function in `src/debug/`
+3. Call the hook from the relevant point in the base library
 
-Stubs disponibles (todos `__attribute__((weak))`):
+Available stubs (all `__attribute__((weak))`):
 
-| Stub | Propósito |
+| Stub | Purpose |
 |---|---|
-| `ramcast_debug_log(level, file, line, fmt, ...)` | Log genérico con nivel |
-| `ramcast_debug_panic(file, line, msg)` | Abortar con mensaje |
-| `ramcast_debug_canary_set(user_data, alloc_size)` | Escribir canary al final de alloc |
-| `ramcast_debug_canary_verify(user_data, alloc_size)` | Verificar canary; retorna 1=OK, 0=corrupto |
-| `ramcast_debug_guard_set(addr, count)` | Escribir guard en `addr` |
-| `ramcast_debug_guard_verify(addr, count, island, side)` | Verificar guard; retorna 1=OK, 0=corrupto |
-| `ramcast_debug_track_alloc(ptr, size, tag, file, line)` | Registrar alloc |
-| `ramcast_debug_track_free(ptr)` | Registrar free |
-| `ramcast_debug_leak_dump()` | Dumpear leaks |
+| `ramcast_debug_log(level, file, line, fmt, ...)` | Generic leveled log |
+| `ramcast_debug_panic(file, line, msg)` | Abort with message |
+| `ramcast_debug_canary_set(user_data, alloc_size)` | Write canary at end of alloc |
+| `ramcast_debug_canary_verify(user_data, alloc_size)` | Verify canary; returns 1=OK, 0=corrupt |
+| `ramcast_debug_guard_set(addr, count)` | Write guard at `addr` |
+| `ramcast_debug_guard_verify(addr, count, island, side)` | Verify guard; returns 1=OK, 0=corrupt |
+| `ramcast_debug_track_alloc(ptr, size, tag, file, line)` | Record alloc |
+| `ramcast_debug_track_free(ptr)` | Record free |
+| `ramcast_debug_leak_dump()` | Dump leaks |
 | `ramcast_debug_fill_init(ptr, size)` | Fill 0xCD |
 | `ramcast_debug_fill_dead(ptr, size)` | Fill 0xFA |
-| `ramcast_debug_lifecycle_init()` | Inicializar debug companion |
-| `ramcast_debug_lifecycle_shutdown()` | Shutdown debug companion |
-| `ramcast_debug_crash_dump(trigger)` | Crash dump post-mortem |
-| `ramcast_debug_ipc_notify(category)` | Marca métricas como sucias (dedupe + throttle 20 Hz) |
-| `ramcast_debug_ipc_event(category, ptr, size, tag, file, line)` | Empuja un evento tipado al stream IPC |
+| `ramcast_debug_lifecycle_init()` | Initialize debug companion |
+| `ramcast_debug_lifecycle_shutdown()` | Shut down debug companion |
+| `ramcast_debug_crash_dump(trigger)` | Post-mortem crash dump |
+| `ramcast_debug_ipc_notify(category)` | Mark metrics as dirty (dedupe + 20 Hz throttle) |
+| `ramcast_debug_ipc_event(category, ptr, size, tag, file, line)` | Push a typed event to the IPC stream |
 
-### Ciclo de vida
+### Lifecycle
 
-1. `Mem_Init` → `ramcast_debug_lifecycle_init()` → inicializa tracker, log, etc.
-2. Cada `Mem_Alloc`/`Mem_AllocTagged` → `ramcast_debug_track_alloc()` + `ramcast_debug_fill_init()` + `ramcast_debug_canary_set()`
-3. Cada `Mem_Free` → `ramcast_debug_canary_verify()` + `ramcast_debug_fill_dead()` + `ramcast_debug_track_free()`
-4. Al final del programa → `ramcast_debug_lifecycle_shutdown()` → dump automático de leaks
+1. `Mem_Init` → `ramcast_debug_lifecycle_init()` → initializes tracker, log, etc.
+2. Each `Mem_Alloc`/`Mem_AllocTagged` → `ramcast_debug_track_alloc()` + `ramcast_debug_fill_init()` + `ramcast_debug_canary_set()`
+3. Each `Mem_Free` → `ramcast_debug_canary_verify()` + `ramcast_debug_fill_dead()` + `ramcast_debug_track_free()`
+4. At program end → `ramcast_debug_lifecycle_shutdown()` → automatic leak dump
 
 ## Testing
 
-**Sin framework externo.** Cada test es un programa C autocontenido con `main()` y `assert()`.
+**No external framework.** Each test is a self-contained C program with `main()` using `assert()`.
 
-**Tests multiplataforma** (compilan en PC y Dreamcast):
+**Multiplatform tests** (build on PC and Dreamcast):
 `test_ramcast.c`, `test_alignment.c`, `test_islands.c`, `test_stress.c`, `test_bench.c`, `test_erase.c`, `test_external_pressure.c`, `test_stack_config.c`, `test_sq_unaligned.c`
 
-**Tests solo Dreamcast** (requieren KOS):
+**Dreamcast-only tests** (require KOS):
 `tests/dreamcast/test_sq_bench.c`, `tests/dreamcast/test_sq_stress.c`, `tests/dreamcast/test_kos_coexistence.c`
 
-**Test de debug companion:** `test_debug.c` → `make test_debug_pc`
+**Debug companion test:** `test_debug.c` → `make test_debug_pc`
 
-**Veredicto de tests:**
+**Test verdicts:**
 - Exit code 0 = pass
-- Exit code 124 (timeout 5s) = pass (para tests con loop infinito en DC)
-- Cualquier otro exit code = fail
+- Exit code 124 (5s timeout) = pass (for tests with an infinite loop on DC)
+- Any other exit code = fail
 
-**Ejecutar tests:** `make test_pc` (PC 64-bit), `make test_debug_pc` (debug companion)
+**Run tests:** `make test_pc` (64-bit PC), `make test_debug_pc` (debug companion)
 
 ### 7. Buffer API (Named Buffers)
 
-Abstracción de buffers con nombre sobre islands y managed heap.
+Named-buffer abstraction over islands and the managed heap.
 
-**API principal:**
+**Main API:**
 ```c
 /* STATIC: island-backed, bump alloc */
 ramcast_buffer_t Mem_BufferCreate(ramcast_island_t island, const char *name,
                                    size_t size, int tag);
-/* DYNAMIC: managed-heap-backed, resizable con max_size */
+/* DYNAMIC: managed-heap-backed, resizable with max_size */
 ramcast_buffer_t Mem_BufferCreateDynamic(const char *name, size_t initial_size,
                                           size_t max_size, int tag);
 
@@ -276,94 +277,93 @@ ramcast_buf_type_t Mem_BufferType(ramcast_buffer_t buf);
 void Mem_BufferLoad(ramcast_buffer_t buf, const void *data, size_t size);
 void Mem_BufferZero(ramcast_buffer_t buf);
 void Mem_BufferFill(ramcast_buffer_t buf, uint8_t val);
-int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size);  /* solo DYNAMIC o último STATIC */
+int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size);  /* DYNAMIC or last STATIC only */
 void Mem_BufferDestroy(ramcast_buffer_t buf);
 
-/* Navegación */
+/* Navigation */
 ramcast_buffer_t Mem_BufferFirst(ramcast_island_t island);
 ramcast_buffer_t Mem_BufferNext(ramcast_buffer_t buf);
 ramcast_buffer_t Mem_BufferFind(ramcast_island_t island, const char *name);
 int Mem_BufferCount(ramcast_island_t island);
 
-/* Control de island en runtime */
+/* Runtime island control */
 void Mem_IslandLock(ramcast_island_t island);
 void Mem_IslandUnlock(ramcast_island_t island);
 ```
 
-**Estructura:**
-- `ramcast_buffer_s`: header inline de ~96B (name, data, size, capacity, max_size, tag, next, epoch, type, island, magic), 32B-aligned
-- STATIC: header + data inline en el island (bump). POP-LAST: al destruir el último buffer se recupera espacio
-- DYNAMIC: header en Internal Island, data en managed heap vía `Mem_AllocTagged`
-- Epoch: cada isla tiene un contador. Al hacer Clear/Erase, epoch++ y los buffers heredados se invalidan sin tocar memoria
+**Structure:**
+- `ramcast_buffer_s`: inline ~96B header (name, data, size, capacity, max_size, tag, next, epoch, type, island, magic), 32B-aligned
+- STATIC: header + data inline in the island (bump). POP-LAST: destroying the last buffer reclaims space
+- DYNAMIC: header in the Internal Island, data in the managed heap via `Mem_AllocTagged`
+- Epoch: each island has a counter. On Clear/Erase, epoch++ and inherited buffers are invalidated without touching memory
 
-**Island flags nuevos:**
-- `buffer_mode` (0/1): se activa al crear el primer buffer. Si 1, la isla contiene buffers
-- `locked` (0/1): `Mem_IslandLock` bloquea Create/Destroy en esa isla
-- `epoch` (uint32_t): contador para invalidation por Clear/Erase
+**New island flags:**
+- `buffer_mode` (0/1): set when the first buffer is created. If 1, the island holds buffers
+- `locked` (0/1): `Mem_IslandLock` blocks Create/Destroy on that island
+- `epoch` (uint32_t): counter for invalidation on Clear/Erase
 
 ### 8. Internal Island
 
-Recortado del techo del pool auditado en cada `Mem_Init`. Tamaño configurable
-vía `RAMCAST_INTERNAL_KB` (defecto 128, 512+ para sesiones con debug companion).
-Usado por:
-- Debug companion: hash table del tracker, nodos del tracker, debug state
-- Buffer DYNAMIC headers: vía `ramcast_internal_alloc(size, align)`
+Carved from the top of the audited pool on every `Mem_Init`. Size is configurable
+via `RAMCAST_INTERNAL_KB` (default 128, 512+ for debug companion sessions).
+Used by:
+- Debug companion: tracker hash table, tracker nodes, debug state
+- DYNAMIC buffer headers: via `ramcast_internal_alloc(size, align)`
 
-## Guías para tareas comunes
+## Guides for common tasks
 
-### Añadir una función pública nueva
+### Adding a new public function
 
-1. Declarar en `include/ramcast/memory.h` con el prefijo `Mem_*`
-2. Si necesita atributos: `RAMCAST_ATTR_MALLOC`, `RAMCAST_ATTR_HOT`, etc
-3. Implementar en el `.c` correspondiente (`managed.c`, `island.c`, `stats.c`, etc.)
-4. Si tiene variante con tag, nombrar `Mem_*Tagged()`
-5. Documentar en `docs/API.md`
-6. Añadir alias `RC_*` si es relevante en `include/ramcast/internal/types.h`
-7. Mantener aliases backward-compat si existe naming legacy
+1. Declare it in `include/ramcast/memory.h` with the `Mem_*` prefix
+2. If it needs attributes: `RAMCAST_ATTR_MALLOC`, `RAMCAST_ATTR_HOT`, etc.
+3. Implement it in the matching `.c` (`managed.c`, `island.c`, `stats.c`, etc.)
+4. If it has a tagged variant, name it `Mem_*Tagged()`
+5. Document it in `docs/API.md`
+6. Add an `RC_*` alias if relevant in `include/ramcast/internal/types.h`
+7. Keep legacy backward-compat aliases if legacy naming exists
 
-### Añadir una función de debug nueva
+### Adding a new debug function
 
-1. Añadir stub débil en `src/debug_stubs.c` con `__attribute__((weak))`
-2. Añadir declaración en `include/ramcast/ramcast_debug.h`
-3. Implementar la versión fuerte en `src/debug/` (crear nuevo `.c` si es necesario)
-4. Si es un nuevo `.c`, añadir a `DEBUG_OBJS` en `Makefile` (línea ~161)
-5. Llamar al hook desde el punto relevante en la librería base
+1. Add a weak stub in `src/debug_stubs.c` with `__attribute__((weak))`
+2. Add the declaration in `include/ramcast/ramcast_debug.h`
+3. Implement the strong version in `src/debug/` (create a new `.c` if needed)
+4. If it is a new `.c`, add it to `DEBUG_OBJS` in the `Makefile` (line ~161)
+5. Call the hook from the relevant point in the base library
 
-### Añadir un test nuevo
+### Adding a new test
 
-1. Crear `tests/test_nombre.c` con `main()` y usar `assert()` para validaciones
-2. Imprimir PASS/FAIL al final
-3. En PC: `#ifdef PLATFORM_LINUX` → `return 0;` al final, `#else` → `while(1);` para DC
-4. Si es multiplataforma: añadir a `TEST_SRCS` en Makefile:56
-5. Si es solo Dreamcast: añadir a `DC_TEST_SRCS` en Makefile:67
-6. Ejecutar con `make test_pc`
+1. Create `tests/test_name.c` with `main()` and use `assert()` for checks
+2. Print PASS/FAIL at the end
+3. On PC: `#ifdef PLATFORM_LINUX` → `return 0;` at the end, `#else` → `while(1);` for DC
+4. If multiplatform: add to `TEST_SRCS` in Makefile:56
+5. If Dreamcast-only: add to `DC_TEST_SRCS` in Makefile:67
+6. Run with `make test_pc`
 
-### Hacer port a una nueva plataforma
+### Porting to a new platform
 
-Ver `docs/PORTING.md`. En resumen:
-1. Crear `include/ramcast/<platform>/internal/` (cache.h, lock.h, io.h, time.h)
-2. Crear `src/platform/<platform>/` (mem.c, sq.c, mutex.c, stats.c)
-3. Añadir `PLATFORM_<NAME>` en `dispatch.c`
-4. Añadir `OBJS_PLATFORM_<NAME>` en Makefile
+See `docs/PORTING.md`. In short:
+1. Create `include/ramcast/<platform>/internal/` (cache.h, lock.h, io.h, time.h)
+2. Create `src/platform/<platform>/` (mem.c, sq.c, mutex.c, stats.c)
+3. Add `PLATFORM_<NAME>` in `dispatch.c`
+4. Add `OBJS_PLATFORM_<NAME>` in the Makefile
 
-### Cambiar entre release/debug build
+### Switching between release/debug builds
 
 ```bash
-make pc BUILD=debug        # PC con -O0 -g
-make test_pc BUILD=debug   # tests con debug symbols
+make pc BUILD=debug        # PC with -O0 -g
+make test_pc BUILD=debug   # tests with debug symbols
 ```
 
-### Verificar integridad del heap
+### Verifying heap integrity
 
-Usar `Mem_Check("checkpoint_name")` para full integrity check (aborta en corrupción). O `Mem_VerifyCanaries("label")` para scan de canaries sin abortar (retorna count de corruptos).
+Use `Mem_Check("checkpoint_name")` for a full integrity check (aborts on corruption). Or `Mem_VerifyCanaries("label")` for a canary scan without aborting (returns count of corrupt canaries).
 
-### Trabajar con el debug companion
+### Working with the debug companion
 
-El flag `ramcast_dbg_flags` (definido en `core.c`) controla qué features están activas en runtime. Es un bitmask de:
+The `ramcast_dbg_flags` flag (defined in `core.c`) controls which features are active at runtime. It is a bitmask of:
 - `RAMCAST_DBG_CANARY` (0x01)
 - `RAMCAST_DBG_FILL` (0x02)
 - `RAMCAST_DBG_TRACK` (0x04)
 - `RAMCAST_DBG_LOGGING` (0x08)
 
-Cuando se linkea la debug companion, todos los flags se activan por defecto. Se pueden ajustar con `Mem_SetDebugLevel()` y otros setters.
-
+When the debug companion is linked, all flags are active by default. They can be tuned with `Mem_SetDebugLevel()` and other setters.
