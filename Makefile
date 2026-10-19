@@ -129,18 +129,26 @@ else
   MEM_LOG_FLAG := -DWITH_MEM_LOGGING=0
 endif
 
-ALL_CFLAGS   := -I$(INC_DIR) $(KOS_CFLAGS) $(CUSTOM_CFLAGS) $(MEM_LOG_FLAG)
+# Internal universe size in KB (default: lean 128 KB release).
+# Old config.mk files without this var still work via the fallback below.
+# Raise to 512+ for debug-companion sessions (tracker needs ~330 KB).
+ifeq ($(origin RAMCAST_INTERNAL_KB),undefined)
+  RAMCAST_INTERNAL_KB := 128
+endif
+INTERNAL_FLAG := -DRAMCAST_INTERNAL_KB=$(RAMCAST_INTERNAL_KB)
+
+ALL_CFLAGS   := -I$(INC_DIR) $(KOS_CFLAGS) $(CUSTOM_CFLAGS) $(MEM_LOG_FLAG) $(INTERNAL_FLAG)
 HW_CFLAGS    := $(ALL_CFLAGS) -DPLATFORM_DREAMCAST $(HW_SQ_FLAG) $(SH4ZAM_FLAG) $(OPT_CFLAGS)
 TEST_CFLAGS  := $(HW_CFLAGS)
 ALL_LDFLAGS  := $(KOS_LDFLAGS)
 ALL_LIBS     := $(CUSTOM_LIBS) $(KOS_LIBS)
 
 # PC compilation
-PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(OPT_CFLAGS) -Wall
+PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(INTERNAL_FLAG) $(OPT_CFLAGS) -Wall
 PC_LDFLAGS  := -pthread -L$(LIB_DIR) -lramcast_pc
 
 # PC 32-bit compilation (x86, -m32)
-PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(OPT_CFLAGS) -Wall -m32
+PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(INTERNAL_FLAG) $(OPT_CFLAGS) -Wall -m32
 PC32_LDFLAGS  := -m32 -pthread -L$(LIB_DIR) -lramcast_pc32
 
 # SH4ZAM assembly object (HW only)
@@ -654,6 +662,7 @@ config:
 	@echo "BUILD:          $(BUILD)"
 	@echo "USE_SH4ZAM:     $(USE_SH4ZAM)"
 	@echo "WITH_MEM_LOG:   $(WITH_MEM_LOGGING)"
+	@echo "INTERNAL_KB:    $(RAMCAST_INTERNAL_KB) (512+ needed for debug tracker)"
 	@echo "BUILD_DIR:      $(BUILD_DIR)"
 	@echo "BIN_DIR:        $(BIN_DIR)"
 	@echo "INC_DIR:        $(INC_DIR)"

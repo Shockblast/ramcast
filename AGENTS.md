@@ -303,7 +303,9 @@ void Mem_IslandUnlock(ramcast_island_t island);
 
 ### 8. Internal Island
 
-Pool de 1MB reservado con `platform_mem_reserve` aparte del pool de usuario. Invisible al usuario. Usado por:
+Recortado del techo del pool auditado en cada `Mem_Init`. Tamaño configurable
+vía `RAMCAST_INTERNAL_KB` (defecto 128, 512+ para sesiones con debug companion).
+Usado por:
 - Debug companion: hash table del tracker, nodos del tracker, debug state
 - Buffer DYNAMIC headers: vía `ramcast_internal_alloc(size, align)`
 

@@ -20,6 +20,13 @@ USE_SH4ZAM := yes
 # When 'no', RAMCAST_LOG() becomes a no-op and the library has zero logging overhead
 WITH_MEM_LOGGING := no
 
+# Internal universe size in KB (buffer headers + debug alloc tracker).
+# Carved from the top of the audited pool on every Mem_Init.
+# 128 KB is plenty for release (29 buffer headers are < 3 KB).
+# Raise to 512+ for debug-companion sessions: the alloc tracker alone
+# needs ~330 KB and disables itself with a warning if it doesn't fit.
+RAMCAST_INTERNAL_KB := 128
+
 # Debug library targets (separate companion library)
 # Build with: make debug_pc / debug_pc32 / debug_dc
 # Link with: -Wl,--whole-archive -lramcast_debug_pc -Wl,--no-whole-archive -lramcast_pc
