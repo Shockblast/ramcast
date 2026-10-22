@@ -171,15 +171,17 @@ RAMCAST_ATTR_COLD void Mem_Stats(FILE *out, int level) {
 }
 
 RAMCAST_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
-	RAMCAST_LOG("--- Memory Dump (Tag %d, Min Size %zu) ---\n", tag, min_size);
+	/* On-demand diagnostic: printf unconditionally (not RAMCAST_LOG, which
+	 * is compiled out of quiet builds). Only runs when the user asks. */
+	printf("--- Memory Dump (Tag %d, Min Size %zu) ---\n", tag, min_size);
 	RAMCAST_LOCK();
 	ramcast_block_t *block = ramcast_fast_head;
 	while(block) {
 		if (!block->free && block->tag == tag && block->size >= min_size) {
 			uint8_t *data __attribute__((unused)) = (uint8_t *)(block + 1);
-			RAMCAST_LOG("  %p: %zu bytes | ", (void *)data, block->size);
-			for (int i = 0; i < 8 && i < block->size; i++) RAMCAST_LOG("%02x ", data[i]);
-			RAMCAST_LOG("\n");
+			printf("  %p: %zu bytes | ", (void *)data, block->size);
+			for (int i = 0; i < 8 && i < block->size; i++) printf("%02x ", data[i]);
+			printf("\n");
 		}
 		block = block->next;
 	}
