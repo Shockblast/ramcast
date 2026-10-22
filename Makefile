@@ -133,7 +133,7 @@ endif
 # Old config.mk files without this var still work via the fallback below.
 # Raise to 512+ for debug-companion sessions (tracker needs ~330 KB).
 ifeq ($(origin RAMCAST_INTERNAL_KB),undefined)
-  RAMCAST_INTERNAL_KB := 128
+  RAMCAST_INTERNAL_KB := 32
 endif
 INTERNAL_FLAG := -DRAMCAST_INTERNAL_KB=$(RAMCAST_INTERNAL_KB)
 

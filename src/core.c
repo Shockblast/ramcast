@@ -31,12 +31,12 @@ int ramcast_dbg_flags = 0;
 size_t ramcast_stack_margin = RAMCAST_DEFAULT_STACK_MARGIN;
 
 /* Internal Island size in KB (configurable via Makefile -DRAMCAST_INTERNAL_KB,
-   default 128; use 512+ for debug-companion sessions, the alloc tracker
+   default 32; use 512+ for debug-companion sessions, the alloc tracker
    alone needs ~330 KB and disables itself with a warning if it doesn't fit).
-   Release needs < 3 KB for the ~29 buffer headers, so 128 KB leaves the
+   Release needs < 3 KB for the ~29 buffer headers, so 32 KB leaves the
    rest of the audited pool to the game (islands + managed heap). */
 #ifndef RAMCAST_INTERNAL_KB
-#define RAMCAST_INTERNAL_KB 128
+#define RAMCAST_INTERNAL_KB 32
 #endif
 
 #define RAMCAST_INTERNAL_SIZE RAMCAST_KB(RAMCAST_INTERNAL_KB)

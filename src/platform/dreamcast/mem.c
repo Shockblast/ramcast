@@ -61,10 +61,16 @@ void dc_mem_reserve(uintptr_t *start, size_t *size, size_t requested_size) {
 	printf("\n--- ramcast Hardware Audit ---\n");
 	printf("  Linker 'end'   : 0x%08x\n", (unsigned int)linker_end);
 	printf("  Current sbrk   : 0x%08x\n", (unsigned int)current_break);
-	printf("  Pool (sbrk'd)  : 0x%08x - 0x%08x (%s)\n",
+	/* NOTE: integer sizes on purpose. ramcast_format_size() uses %.2f,
+	 * and newlib's first float print (dtoa) mallocs ~4 KB from the KOS
+	 * heap - which is already exhausted by design at this point (the
+	 * pool was just reserved above it). That aborts boot with
+	 * "Balloc succeeded" instead of printing. Keep this path float-free;
+	 * the pretty printer is still fine everywhere else. */
+	printf("  Pool (sbrk'd)  : 0x%08x - 0x%08x (%zu KB)\n",
 	       (unsigned int)pool_start,
 	       (unsigned int)(pool_start + pool_size),
-	       ramcast_format_size(pool_size));
-	printf("  Stack Margin   : %s\n", ramcast_format_size(ramcast_stack_margin));
+	       pool_size / 1024);
+	printf("  Stack Margin   : %zu KB\n", ramcast_stack_margin / 1024);
 	printf("------------------------------\n");
 }
