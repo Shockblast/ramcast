@@ -98,6 +98,9 @@ Commands:
 
 Options:
   --debug          Build with debug symbols
+  --internal-kb N  Internal universe size in KB (default 32; 512+ for
+                   debug-tracker sessions). Forces a clean rebuild of the
+                   DC objects so the new value always takes effect.
   --verbose        Verbose make output
 
 Compile location is set in config.sh via COMPILE_HOST (0=container w/ host fallback, 1=host).
@@ -218,7 +221,9 @@ task_install() {
 task_install_dreamcast() {
 	ensure_dc_env
 	print_header "Installing Dreamcast library in KOS addons..."
-	run_make install_dreamcast
+	# Build both libs first so base + debug always ship as a pair
+	# (same flags, e.g. --internal-kb), then install.
+	run_make debug_dc install_dreamcast
 	print_header "Dreamcast installation complete!"
 }
 
@@ -289,16 +294,42 @@ CMD=${1:-help}
 shift || true
 
 MAKE_OPTS=""
+INTERNAL_KB_REQ=""
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--debug)     MAKE_OPTS="$MAKE_OPTS DEBUG=yes"; shift ;;
 		--verbose)   MAKE_OPTS="$MAKE_OPTS VERBOSE=1"; shift ;;
+		--internal-kb)
+			if ! [[ "${2:-}" =~ ^[0-9]+$ ]]; then
+				print_error "--internal-kb needs a numeric size in KB"; exit 1; fi
+			INTERNAL_KB_REQ="$2"
+			MAKE_OPTS="$MAKE_OPTS RAMCAST_INTERNAL_KB=$2"; shift 2 ;;
+		--internal-kb=*)
+			INTERNAL_KB_REQ="${1#--internal-kb=}"
+			if ! [[ "$INTERNAL_KB_REQ" =~ ^[0-9]+$ ]]; then
+				print_error "--internal-kb needs a numeric size in KB"; exit 1; fi
+			MAKE_OPTS="$MAKE_OPTS RAMCAST_INTERNAL_KB=$INTERNAL_KB_REQ"; shift ;;
 		*)
 			if [ "$CMD" = "run" ]; then RUN_ELF="$1"; shift; break
 			else print_error "Unknown option: $1"; show_help; exit 1; fi
 			;;
 	esac
 done
+
+# A different INTERNAL_KB changes codegen but not file mtimes, so make
+# alone would report "nothing to be done" and keep the stale lib. When
+# the flag is given, drop the DC objects/libs up front (shared mount,
+# works for host and container builds alike).
+if [ -n "$INTERNAL_KB_REQ" ]; then
+	case "$CMD" in
+		lib|dc|test|example|all|install|install-dreamcast)
+			print_info "INTERNAL_KB=$INTERNAL_KB_REQ: forcing DC rebuild..."
+			rm -rf "$SCRIPT_DIR/build/hw" \
+				"$SCRIPT_DIR/lib/libramcast_dc.a" \
+				"$SCRIPT_DIR/lib/libramcast_debug_dc.a"
+			;;
+	esac
+fi
 
 case "$CMD" in
 	lib|dc)  task_dc ;;
