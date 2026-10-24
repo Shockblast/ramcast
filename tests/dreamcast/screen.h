@@ -118,16 +118,17 @@ static void screen_init(void)
 		(void *)vram_s);
 }
 
-/* Scroll the visible window [TOP, H) up by one glyph row, keeping the
- * top margin rows untouched forever. Bottom margin rows stay black. */
+/* Scroll the usable window [TOP, ROWS-BOT) up by one glyph row, keeping
+ * the top margin rows and bottom margin rows untouched forever. */
 static void screen_scroll(void)
 {
 	uint16_t *v = (uint16_t *)vram_s;
-	size_t rows_to_move = (size_t)(TSCR_ROWS - TSCR_TOP_ROWS - 1);
+	size_t usable = (size_t)(TSCR_ROWS - TSCR_TOP_ROWS - TSCR_BOT_ROWS);
+	size_t rows_to_move = usable - 1;
 	memmove(v + (size_t)TSCR_TOP_ROWS * TSCR_GH * TSCR_W,
 		v + (size_t)(TSCR_TOP_ROWS + 1) * TSCR_GH * TSCR_W,
 		rows_to_move * TSCR_GH * TSCR_W * 2);
-	memset(v + (size_t)(TSCR_ROWS - 1) * TSCR_GH * TSCR_W, 0,
+	memset(v + (size_t)(TSCR_TOP_ROWS + rows_to_move) * TSCR_GH * TSCR_W, 0,
 	       (size_t)TSCR_GH * TSCR_W * 2);
 }
 
@@ -221,6 +222,62 @@ static void tprintf(const char *fmt, ...)
 			break;
 		p = nl + 1;
 	}
+}
+
+/* Paged output: 26 usable rows can't hold a 100+ line test.
+ * screen_pause() holds each phase on screen until START (with a
+ * ~10s auto-continue so emulator/CI runs without input don't hang).
+ * screen_clear() restarts the final report from the top so the
+ * verdict is never pushed off. Disable with -DTSCR_PAGED=0. */
+#ifndef TSCR_PAGED
+#define TSCR_PAGED 1
+#endif
+#ifndef TSCR_PAUSE_FRAMES
+#define TSCR_PAUSE_FRAMES 600
+#endif
+
+static void screen_clear(void)
+{
+	memset((void *)vram_s, 0, (size_t)TSCR_W * TSCR_H * 2);
+	tscr_row = TSCR_TOP_ROWS;
+}
+
+static void screen_pause(const char *what)
+{
+#if TSCR_PAGED
+	int frames = 0;
+
+	tprintf("-- %s: START=cont --\n", what);
+	for (;;) {
+		maple_device_t *dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
+		if (dev) {
+			cont_state_t *st =
+				(cont_state_t *)maple_dev_status(dev);
+			if (st && (st->buttons & CONT_START))
+				break;
+		}
+		vid_waitvbl();
+		if (++frames > TSCR_PAUSE_FRAMES)
+			return;
+	}
+	frames = 0;
+	for (;;) {
+		maple_device_t *dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
+		if (dev) {
+			cont_state_t *st =
+				(cont_state_t *)maple_dev_status(dev);
+			if (!st || !(st->buttons & CONT_START))
+				break;
+		} else {
+			break;
+		}
+		vid_waitvbl();
+		if (++frames > 60)
+			break;
+	}
+#else
+	(void)what;
+#endif
 }
 
 /* Final banner. `pass` != 0 draws green PASS, else red FAIL. */

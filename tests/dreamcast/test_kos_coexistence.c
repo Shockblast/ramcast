@@ -21,6 +21,12 @@
 #ifndef KOS_PRE_RESERVE_MB
 #define KOS_PRE_RESERVE_MB     0
 #endif
+#ifndef KOS_LAZY_MB
+#define KOS_LAZY_MB            0
+#endif
+#ifndef KOS_LAZY_KB
+#define KOS_LAZY_KB            0
+#endif
 #ifndef STACK_MARGIN_KB
 #define STACK_MARGIN_KB        2048
 #endif
@@ -51,24 +57,35 @@ static uint32_t get_sp(void) {
 
 static void measure(const char *tag) {
     struct mallinfo mi = mallinfo();
-    printf("[%-20s] sbrk=" U32 "KB uord=" U32 "KB ford=" U32 "KB stack=" U32 "KB\n",
+    /* Two short lines: fits 53-col BIOS font, no truncation. */
+    printf("[%-12s] sbrk=%uK uord=%uK\n",
            tag,
-           ((uint32_t)sbrk(0) - 0x8c000000) / 1024,
-           (uint32_t)mi.uordblks / 1024,
-           (uint32_t)mi.fordblks / 1024,
-           (_arch_mem_top - get_sp()) / 1024);
+           (unsigned)((uint32_t)sbrk(0) - 0x8c000000) / 1024,
+           (unsigned)(uint32_t)mi.uordblks / 1024);
+    printf("              ford=%uK stk=%uK\n",
+           (unsigned)(uint32_t)mi.fordblks / 1024,
+           (unsigned)(_arch_mem_top - get_sp()) / 1024);
 }
 
 /* ─── Stack pressure (simulates a deep Quake 2 call stack) ─── */
 #if STACK_PRESSURE
 static int stack_base;
+static uint32_t stack_min_sp = 0xFFFFFFFF;
+static volatile unsigned stack_sink = 0;
 
+/* NOTE: peak must be sampled INSIDE the recursion. Measuring sp after
+   the call returns always reads ~0 (stack already unwound). The read
+   loop keeps `buf` alive: a dead memset alone gets eliminated and the
+   frame collapses to ~32B (peak would print 0KB). */
 static void __attribute__((noinline, noclone)) push_stack(int depth, int max_depth) {
     uint8_t buf[256];
     memset(buf, depth & 0xff, sizeof(buf));
+    for (int i = 0; i < 256; i += 32)
+        stack_sink += buf[i];
 
     uint32_t sp = get_sp();
     if (depth == 0) stack_base = sp;
+    if (sp < stack_min_sp) stack_min_sp = sp;
 
     volatile int cond = (stack_base - sp) > 0;
     if (cond) (void)buf;
@@ -97,19 +114,23 @@ static void sim_gldc_free(void) {
 #endif
 
 static void print_cfg(void) {
-    printf("\n========================================\n");
+    printf("========================================\n");
     printf("    ramcast -- KOS Coexistence Test\n");
     printf("========================================\n");
     printf("Total RAM:       " U32 " MB (0x8c000000 - " X32 ")\n",
            (_arch_mem_top - 0x8c000000) / 1048576, _arch_mem_top);
     printf("KOS pre-reserve: %d MB\n", KOS_PRE_RESERVE_MB);
+#if KOS_LAZY_KB > 0
+    printf("KOS lazy:      %d KB\n", KOS_LAZY_KB);
+#else
+    printf("KOS lazy:      %d MB\n", KOS_LAZY_MB);
+#endif
     printf("Stack margin:    %d KB\n", STACK_MARGIN_KB);
     printf("Managed heap:    %d MB\n", MANAGED_HEAP_MB);
     printf("Hunk island:     %d MB\n", HUNK_POOL_MB);
     printf("Stress rounds:   %d\n", STRESS_ROUNDS);
     printf("Stack pressure:  %s\n", STACK_PRESSURE ? "YES" : "no");
     printf("GLdc simulation: %s\n", GLDC_SIM ? "YES" : "no");
-    printf("\n");
 }
 
 int main(void) {
@@ -156,10 +177,15 @@ int main(void) {
     /* ══════════════════════════════════════════════════════
        PHASE 1: Ramcast init
        ══════════════════════════════════════════════════════ */
-    printf("\n--- PHASE 1: Ramcast Init ---\n");
+    printf("--- PHASE 0 done ---\n");
+#ifdef PLATFORM_DREAMCAST
+    screen_pause("PHASE 0");
+#endif
+    printf("--- PHASE 1: Ramcast Init ---\n");
 
     Mem_SetStackSafetyMargin(margin_total);
-    Mem_Init(&(MemConfig){ .heap_size = MANAGED_HEAP_MB * 1048576 });
+    Mem_Init(&(MemConfig){ .heap_size = MANAGED_HEAP_MB * 1048576,
+                           .stack_margin = margin_total });
 
     if (!ramcast_pool) {
         printf("ERROR: Mem_Init failed!\n");
@@ -187,10 +213,13 @@ int main(void) {
         printf("  sbrk grew " U32 "KB during init\n",
                (sbrk_after_init - sbrk_0) / 1024);
 
+#ifdef PLATFORM_DREAMCAST
+    screen_pause("PHASE 1");
+#endif
     /* ══════════════════════════════════════════════════════
        PHASE 2: Islands
        ══════════════════════════════════════════════════════ */
-    printf("\n--- PHASE 2: Islands ---\n");
+    printf("--- PHASE 2: Islands ---\n");
 
     if (!ramcast_fast_head) {
         printf("ERROR: Mem_InitManagedHeap failed!\n");
@@ -211,21 +240,34 @@ int main(void) {
            hunk->base, HUNK_POOL_MB);
 
     measure("post-islands");
-    printf("\n--- MAP DUMP (post-init) ---\n");
+    printf("--- MAP DUMP (serial) + screen summary ---\n");
+#ifdef PLATFORM_DREAMCAST
+    {
+        MemStats _ms;
+        Mem_GetStats(&_ms);
+        printf("pool %uK used %uK free %uK isl %u\n",
+               (unsigned)_ms.total_ram / 1024,
+               (unsigned)_ms.total_used / 1024,
+               (unsigned)_ms.total_free / 1024,
+               (unsigned)_ms.total_islands);
+    }
+#endif
     Mem_DumpMap();
 
+#ifdef PLATFORM_DREAMCAST
+    screen_pause("PHASE 2");
+#endif
     /* ══════════════════════════════════════════════════════
        PHASE 2.5: Stack pressure test
        ══════════════════════════════════════════════════════ */
 #if STACK_PRESSURE
-    printf("\n--- PHASE 2.5: Stack Pressure ---\n");
-    uint32_t sp_before = get_sp();
+    printf("--- PHASE 2.5: Stack Pressure ---\n");
+    stack_min_sp = 0xFFFFFFFF;
 
     for (int frame = 0; frame < 80; frame++)
         push_stack(0, 10);
 
-    uint32_t sp_after = get_sp();
-    uint32_t stack_peak = _arch_mem_top - sp_after;
+    uint32_t stack_peak = _arch_mem_top - stack_min_sp;
     printf("  Peak stack after pressure: " U32 " KB\n", stack_peak / 1024);
 
     if (stack_peak >= margin_total) {
@@ -241,10 +283,51 @@ int main(void) {
     uint32_t stack_peak = _arch_mem_top - get_sp();
 #endif
 
+    /* ─── PHASE 2.6: KOS lazy load. Held post-pool malloc AFTER the
+       ramcast reservation: forces sbrk to grow into (or past) the
+       margin. Answers: does KOS stay inside the margin, fail
+       gracefully (NULL), or walk into stack air? ─── */
+    void *kos_lazy = NULL;
+#if KOS_LAZY_MB > 0 || KOS_LAZY_KB > 0
+    {
+        size_t lazy_size = KOS_LAZY_KB > 0 ? (size_t)KOS_LAZY_KB * 1024
+                                           : (size_t)KOS_LAZY_MB * 1048576;
+        uint32_t sbrk_pre = (uint32_t)sbrk(0);
+        kos_lazy = malloc(lazy_size);
+        if (!kos_lazy) {
+            printf("KOS lazy: FAIL (NULL for %u KB)\n",
+                   (unsigned)(lazy_size / 1024));
+            warn_count++;
+        } else {
+            memset(kos_lazy, 0x5A, lazy_size);
+            uint32_t sbrk_post = (uint32_t)sbrk(0);
+            uint32_t grown = sbrk_post > sbrk_pre ? sbrk_post - sbrk_pre : 0;
+            uint32_t above = sbrk_post > pool_top ? sbrk_post - pool_top : 0;
+            /* Classify the address: KOS heap / POOL! / margin / STACK! */
+            uint32_t la = (uint32_t)kos_lazy;
+            uint32_t ceiling = _arch_mem_top - (uint32_t)ramcast_stack_margin;
+            const char *zone =
+                la < (uint32_t)ramcast_pool ? "KOS-heap" :
+                la < pool_top ? "POOL!!" :
+                la < ceiling ? "margin" : "STACK!!";
+            printf("KOS lazy: %u KB @0x%08x [%s]\n",
+                   (unsigned)(lazy_size / 1024), (unsigned)la, zone);
+            printf("KOS lazy: sbrk +%uK, %uK above pool\n",
+                   (unsigned)grown / 1024, (unsigned)above / 1024);
+            if (above > margin_total) {
+                printf("KOS lazy: OVERFLOW by %uK!\n",
+                       (unsigned)(above - margin_total) / 1024);
+                warn_count++;
+            }
+        }
+        measure("post-lazy");
+    }
+#endif
+
     /* ══════════════════════════════════════════════════════
        PHASE 3: Stress
        ══════════════════════════════════════════════════════ */
-    printf("\n--- PHASE 3: Stress (%d cycles) ---\n", STRESS_ROUNDS);
+    printf("--- PHASE 3: Stress (%d cycles) ---\n", STRESS_ROUNDS);
 
     uint32_t peak_stack = stack_peak;
     uint32_t peak_sbrk  = (uint32_t)sbrk(0);
@@ -265,7 +348,9 @@ int main(void) {
         if (!k) kos_fails++;
         else free(k);
 
-        if (i % 10 == 0) {
+        /* Progress: every 50 cycles so the 26-row screen
+           keeps the final report visible. */
+        if (i % 50 == 0) {
             uint32_t sbrk_now = (uint32_t)sbrk(0);
             uint32_t stk_now  = _arch_mem_top - get_sp();
             if (sbrk_now > peak_sbrk)  peak_sbrk  = sbrk_now;
@@ -305,9 +390,13 @@ int main(void) {
     }
 
     /* ══════════════════════════════════════════════════════
-       PHASE 4: Report
+       PHASE 4: Report (fresh screen so nothing scrolls off)
        ══════════════════════════════════════════════════════ */
-    printf("\n=======================================\n");
+#ifdef PLATFORM_DREAMCAST
+    screen_pause("PHASE 3");
+    screen_clear();
+#endif
+    printf("=======================================\n");
     printf("  FINAL REPORT\n");
     printf("=======================================\n");
 
@@ -320,7 +409,7 @@ int main(void) {
 
     uint32_t sbrk_peak_above = peak_sbrk > pool_top ? peak_sbrk - pool_top : 0;
 
-    printf("\n--- Memory ---\n");
+    printf("--- Memory ---\n");
     printf("  Sbrk (abs):       0x%08x\n", (unsigned int)sbrk_final);
     printf("  Sbrk (rel):       " U32 " KB (from 0x8c000000)\n",
            (sbrk_final - 0x8c000000) / 1024);
@@ -334,26 +423,34 @@ int main(void) {
     printf("  Pool used:        " U32 " KB\n",
            (uint32_t)st.total_used / 1024);
 
-    printf("\n--- Stack margin ---\n");
+    printf("--- Stack margin ---\n");
     printf("  Total:            %d KB\n", STACK_MARGIN_KB);
     printf("  Consumed:         " U32 " KB\n",
            (margin_total - margin_left) / 1024);
     printf("  Remaining:        " U32 " KB\n", margin_left / 1024);
 
-    printf("\n--- Alloc failures ---\n");
+    printf("--- Alloc failures ---\n");
     printf("  Mem_Alloc:        %d\n", managed_fails);
     printf("  Mem_IslandAlloc:  %d\n", hunk_fails);
     printf("  KOS malloc:       %d\n", kos_fails);
+#if KOS_LAZY_MB > 0 || KOS_LAZY_KB > 0
+    {
+        size_t _lz = KOS_LAZY_KB > 0 ? (size_t)KOS_LAZY_KB * 1024
+                                    : (size_t)KOS_LAZY_MB * 1048576;
+        printf("  KOS lazy:       %u KB %s\n",
+               (unsigned)(_lz / 1024), kos_lazy ? "held" : "FAILED");
+    }
+#endif
 
     if (warn_count > 0)
-        printf("\nCRITICAL events (margin <25%%): %d\n", warn_count);
+        printf("CRITICAL events (margin <25%%): %d\n", warn_count);
     else
-        printf("\nNo critical events.\n");
+        printf("No critical events.\n");
 
     /* Hypothetical scenarios to guide margin choice */
     uint32_t total_used  = (sbrk_final - 0x8c000000) + stk_final;
     uint32_t libre = total_ram > total_used ? total_ram - total_used : 0;
-    printf("\n--- Hypothetical ---\n");
+    printf("--- Hypothetical ---\n");
     printf("  Total free now: " U32 " KB (" U32 " MB)\n",
            libre / 1024, libre / 1048576);
     if (libre > 1048576)
@@ -366,16 +463,30 @@ int main(void) {
         printf("  With margin=4MB: pool=" U32 " KB\n",
                (libre - 4*1048576) / 1024);
 
-    printf("\n--- MAP DUMP (final) ---\n");
+    printf("--- MAP DUMP (final, serial) ---\n");
+#ifdef PLATFORM_DREAMCAST
+    {
+        MemStats _fs;
+        Mem_GetStats(&_fs);
+        printf("pool %uK used %uK free %uK isl %u\n",
+               (unsigned)_fs.total_ram / 1024,
+               (unsigned)_fs.total_used / 1024,
+               (unsigned)_fs.total_free / 1024,
+               (unsigned)_fs.total_islands);
+        printf("fails: managed=%d hunk=%d kos=%d warn=%d\n",
+               managed_fails, hunk_fails, kos_fails, warn_count);
+    }
+#endif
     Mem_DumpMap();
     Mem_Stats(stdout, 0);
 
     if (kos_sim) free(kos_sim);
+    if (kos_lazy) free(kos_lazy);
 #if GLDC_SIM
     sim_gldc_free();
 #endif
 
-    printf("\n[Infinite Loop for Log Reading]\n");
+    printf("[Infinite Loop for Log Reading]\n");
 #ifdef PLATFORM_DREAMCAST
     screen_verdict(warn_count == 0 && managed_fails == 0 && hunk_fails == 0,
                    "test_kos_coexistence");

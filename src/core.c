@@ -103,8 +103,11 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 		audit_start = (uintptr_t)config->pool_addr;
 		audit_size = config->pool_size;
 	} else {
-		size_t margin = config->stack_margin ? config->stack_margin : RAMCAST_DEFAULT_STACK_MARGIN;
-		ramcast_stack_margin = margin;
+		/* .stack_margin en config manda; si es 0 se respeta un
+		 * Mem_SetStackSafetyMargin() previo, si no el default. */
+		if (config->stack_margin)
+			ramcast_stack_margin = config->stack_margin;
+		size_t margin = ramcast_stack_margin;
 		ramcast_audit(&audit_start, &audit_size, margin, config->pool_size);
 		if (RAMCAST_UNLIKELY(audit_size == 0)) {
 			RAMCAST_ERROR(1, "Mem_Init: Audit failed. No memory available!\n");
