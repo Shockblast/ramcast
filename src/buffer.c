@@ -266,10 +266,27 @@ RAMCAST_ATTR_HOT void Mem_BufferDestroy(ramcast_buffer_t buf)
 		ramcast_debug_fill_dead(buf->data, buf->capacity);
 		ramcast_debug_track_free(buf->data);
 
-		if (buf->island) {
+		/* DYNAMIC data lives in the managed heap (island == NULL
+		 * by design). Free it and unlink the header from the
+		 * dynamic list. The header itself lives in the Internal
+		 * Island (bump) and is not reclaimed: fixed ~96B cost
+		 * per CreateDynamic, invalidate via magic. */
+		if (buf->data) {
 			Mem_Free(buf->data);
 			buf->data = NULL;
 		}
+
+		RAMCAST_LOCK();
+		ramcast_buffer_t *link = &dynamic_buffers_head;
+		while (*link) {
+			if (*link == buf) {
+				*link = buf->next;
+				break;
+			}
+			link = &(*link)->next;
+		}
+		buf->next = NULL;
+		RAMCAST_UNLOCK();
 
 		buf->magic = 0;
 	}

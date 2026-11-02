@@ -100,8 +100,22 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 			RAMCAST_ERROR(1, "Mem_Init: Pool too small (size=%zu)\n", config->pool_size);
 			return;
 		}
-		audit_start = (uintptr_t)config->pool_addr;
-		audit_size = config->pool_size;
+		/* Explicit pools must be 32B-aligned for SQ/cache. Align up the
+		 * base and shrink the size accordingly instead of silently
+		 * creating misaligned islands. */
+		uintptr_t base = (uintptr_t)config->pool_addr;
+		uintptr_t aligned = (base + RAMCAST_CACHE_LINE - 1) & ~(uintptr_t)(RAMCAST_CACHE_LINE - 1);
+		size_t shrink = aligned - base;
+		if (shrink >= config->pool_size) {
+			RAMCAST_ERROR(1, "Mem_Init: Aligned pool too small\n");
+			return;
+		}
+		audit_start = aligned;
+		audit_size = (config->pool_size - shrink) & ~(size_t)(RAMCAST_CACHE_LINE - 1);
+		if (audit_size < RAMCAST_KB(64)) {
+			RAMCAST_ERROR(1, "Mem_Init: Aligned pool too small (size=%zu)\n", audit_size);
+			return;
+		}
 	} else {
 		/* .stack_margin en config manda; si es 0 se respeta un
 		 * Mem_SetStackSafetyMargin() previo, si no el default. */
@@ -150,10 +164,36 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 	platform_mutex_init();
 #endif
 
-	if (config->heap_size)
-		init_managed_heap(config->heap_size);
+	/* heap_size == 0 means default (see RAMCAST_DEFAULT_SYSTEM_HEAP_SIZE).
+	 * init_managed_heap() applies the default internally and is a no-op
+	 * if the heap already exists. */
+	init_managed_heap(config->heap_size);
 
 	ramcast_debug_lifecycle_init();
+}
+
+/* Ownership queries (snapshot, no lock). Lets embedders route
+ * malloc/free wrappers without peeking at ramcast internals. */
+int Mem_Owns(const void *ptr) {
+	if (!ptr || !ramcast_pool) return 0;
+	const uint8_t *p = (const uint8_t *)ptr;
+	return p >= ramcast_pool && p < ramcast_pool + ramcast_pool_total;
+}
+
+int Mem_IsManaged(const void *ptr) {
+	if (!Mem_Owns(ptr) || !ramcast_fast_head || !ramcast_managed_heap_end)
+		return 0;
+	const uint8_t *p = (const uint8_t *)ptr;
+	return p >= (const uint8_t *)ramcast_fast_head &&
+	       p < ramcast_managed_heap_end;
+}
+
+int Mem_IsIslandPtr(const void *ptr) {
+	return Mem_Owns(ptr) && !Mem_IsManaged(ptr);
+}
+
+int Mem_IsReady(void) {
+	return ramcast_pool != NULL;
 }
 
 /* Optimized Memory Operations Wrappers */
@@ -262,13 +302,18 @@ void *RAMCAST_ATTR_HOT Mem_Set8(void *dest, uint8_t val, size_t count) {
 
 void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 	if (tag == RC_TAG_NONE) return;
-	RAMCAST_LOCK();
 
-	/* 1. Wipe and Free in Managed Heap — collect then free (avoids O(n²)) */
+	/* Phase 1 (lock): collect managed blocks + islands with this tag.
+	 * Phase 2 (no lock): SQ wipe. Wiping MBs with IRQ-off freezes
+	 * audio/PVR/scheduler, so never hold RAMCAST_LOCK across ZeroSQ.
+	 * Phase 3 (lock): free blocks that are still valid (a concurrent
+	 * free may have raced us during the unlock window). */
 	void *ptrs[RAMCAST_FREETAG_MAX_BATCH];
 	size_t sizes[RAMCAST_FREETAG_MAX_BATCH];
-	int count = 0;
+	ramcast_island_t isls[RAMCAST_FREETAG_MAX_BATCH];
+	int count = 0, isl_count = 0;
 
+	RAMCAST_LOCK();
 	ramcast_block_t *curr = ramcast_fast_head;
 	while (curr && count < RAMCAST_FREETAG_MAX_BATCH) {
 		if (!curr->free && curr->tag == tag) {
@@ -278,27 +323,38 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 		}
 		curr = curr->next;
 	}
+	struct ramcast_island_s *isl = ramcast_island_head;
+	while (isl && isl_count < RAMCAST_FREETAG_MAX_BATCH) {
+		if (isl->tag == tag && isl->magic == RAMCAST_ISLAND_MAGIC)
+			isls[isl_count++] = isl;
+		isl = isl->next;
+	}
+	int truncated = (count >= RAMCAST_FREETAG_MAX_BATCH);
+	RAMCAST_UNLOCK();
 
 	for (int i = 0; i < count; i++) {
 		size_t wipe_size = sizes[i];
 		if ((ramcast_dbg_flags & RAMCAST_DBG_CANARY) && wipe_size >= RAMCAST_CANARY_SIZE)
 			wipe_size -= RAMCAST_CANARY_SIZE;
 		Mem_ZeroSQ(ptrs[i], wipe_size);
+	}
+	for (int i = 0; i < isl_count; i++)
+		Mem_EraseIsland(isls[i]);
+
+	RAMCAST_LOCK();
+	for (int i = 0; i < count; i++) {
+		/* Revalidate: skip if freed/reused while unlocked. */
+		ramcast_block_t *b = (ramcast_block_t *)((uint8_t *)ptrs[i] - sizeof(ramcast_block_t));
+		if (!Mem_Owns(b) || !Mem_IsManaged(ptrs[i]))
+			continue;
+		if (b->magic != RAMCAST_BLOCK_MAGIC || b->free || b->tag != tag)
+			continue;
 		ramcast_free_locked(ptrs[i]);
 	}
-
-	if (count >= RAMCAST_FREETAG_MAX_BATCH)
-		RAMCAST_LOG("[RAMCAST WARN] Mem_EraseTag(%d): hit batch limit (%d)\n", tag, RAMCAST_FREETAG_MAX_BATCH);
-
-	/* 2. Wipe and Reset Islands with this tag */
-	struct ramcast_island_s *isl = ramcast_island_head;
-	while (isl) {
-		if (isl->tag == tag && isl->magic == RAMCAST_ISLAND_MAGIC) {
-			Mem_EraseIsland(isl);
-		}
-		isl = isl->next;
-	}
 	RAMCAST_UNLOCK();
+
+	if (truncated)
+		RAMCAST_LOG("[RAMCAST WARN] Mem_EraseTag(%d): hit batch limit (%d)\n", tag, RAMCAST_FREETAG_MAX_BATCH);
 }
 
 void RAMCAST_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {

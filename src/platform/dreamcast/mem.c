@@ -9,8 +9,6 @@
 extern char end[];
 
 void dc_mem_reserve(uintptr_t *start, size_t *size, size_t requested_size) {
-	(void)requested_size;
-
 	uintptr_t linker_end = (uintptr_t)end;
 	uintptr_t current_break = (uintptr_t)sbrk(0);
 	uintptr_t ceiling = (uintptr_t)_arch_mem_top;
@@ -24,8 +22,14 @@ void dc_mem_reserve(uintptr_t *start, size_t *size, size_t requested_size) {
 		return;
 	}
 
-	/* Pool size = everything from current sbrk break up to the stack margin */
+	/* Pool size = everything from current sbrk break up to the stack margin.
+	 * requested_size != 0 is a ceiling (cooperative mode): reserve
+	 * min(available, requested) and leave the rest to KOS. 0 = auto
+	 * (reserve everything up to the margin). */
 	size_t pool_size = ceiling - current_break;
+
+	if (requested_size != 0 && requested_size < pool_size)
+		pool_size = requested_size;
 
 	/* Align pool size down to cache line */
 	pool_size &= ~(RAMCAST_CACHE_LINE - 1);

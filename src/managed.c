@@ -18,6 +18,7 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	
 	if (size > (size_t)-(int)RAMCAST_CACHE_LINE) {
 		RAMCAST_LOG("Mem_Alloc: Size %u too big!\n", (unsigned int)size);
+		MANAGED_UNLOCK();
 		return NULL;
 	}
 
@@ -266,12 +267,14 @@ void Mem_FreeTag(int tag) {
 
 	MANAGED_LOCK();
 
-	/* 1. Check Specialized Islands FIRST */
-	ramcast_island_t island = ramcast_find_island_by_tag(tag);
-	if (island) {
-		Mem_ClearIsland(island);
-		MANAGED_UNLOCK();
-		return;
+	/* 1. Clear ALL islands with this tag (bump memory is reclaimed
+	 * instantly). No early return: heap blocks with the same tag
+	 * (e.g. fallback allocations) must still be freed below. */
+	struct ramcast_island_s *isl_c = ramcast_island_head;
+	while (isl_c) {
+		if (isl_c->magic == RAMCAST_ISLAND_MAGIC && isl_c->tag == tag)
+			Mem_ClearIsland(isl_c);
+		isl_c = isl_c->next;
 	}
 
 	/* 2. Clean Managed Heap blocks with this tag — collect then free (avoids O(n²)).

@@ -58,10 +58,18 @@ void Mem_DumpTag(int tag, size_t min_size);
 void Mem_FreeTag(int tag);
 void Mem_EraseTag(int tag);
 
+/* Ownership queries (snapshot, no lock). For malloc/free wrappers. */
+int Mem_Owns(const void *ptr);
+int Mem_IsManaged(const void *ptr);
+int Mem_IsIslandPtr(const void *ptr);
+int Mem_IsReady(void);
+
 ramcast_island_t Mem_CreateIsland(const char *name, size_t size, int tag, ramcast_type_t type);
 void *Mem_IslandAlloc(ramcast_island_t island, size_t size);
 void Mem_ClearIsland(ramcast_island_t island);
 void Mem_EraseIsland(ramcast_island_t island);
+size_t Mem_IslandMark(ramcast_island_t island);
+int Mem_IslandRelease(ramcast_island_t island, size_t mark);
 void Mem_SetFallback(ramcast_island_t primary, ramcast_island_t fallback);
 void Mem_DestroyIsland(ramcast_island_t island);
 /* Finds an island by name (e.g. "System" for the managed heap, to anchor

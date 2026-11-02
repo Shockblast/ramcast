@@ -74,10 +74,15 @@ RAMCAST_ATTR_HOT void *Mem_IslandAlloc(ramcast_island_t island, size_t size) {
 
 	/* Size check */
 	if (RAMCAST_UNLIKELY(island->used + size > island->size)) {
-		/* Attempt fallback if configured */
+		/* Attempt fallback if configured. Log while holding the lock,
+		 * then unlock before recursing: the inner call takes the lock
+		 * itself; returning it directly would leak one level
+		 * (IRQ-off forever on DC). */
 		if (island->fallback) {
-			RAMCAST_LOG("[RAMCAST WARN] '%s' Full! Falling back to '%s'\n", island->name, island->fallback->name);
-			return Mem_IslandAlloc(island->fallback, size);
+			ramcast_island_t fb = island->fallback;
+			RAMCAST_LOG("[RAMCAST WARN] '%s' Full! Falling back to '%s'\n", island->name, fb->name);
+			RAMCAST_UNLOCK();
+			return Mem_IslandAlloc(fb, size);
 		}
 
 		RAMCAST_LOG("[RAMCAST ERROR] Island '%s' (Tag %d) is FULL! (%zu/%zu bytes used)\n", 
@@ -228,8 +233,29 @@ RAMCAST_ATTR_HOT void *Mem_AllocAdaptive(size_t size, int primary_tag, int fallb
 	return NULL;
 }
 
-RAMCAST_ATTR_COLD int Mem_CheckGuards(ramcast_island_t island) {
-	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC)) return 1;
+RAMCAST_ATTR_HOT size_t Mem_IslandMark(ramcast_island_t island) {
+	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC))
+		return 0;
+	return island->used;
+}
+
+RAMCAST_ATTR_HOT int Mem_IslandRelease(ramcast_island_t island, size_t mark) {
+	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC))
+		return -1;
+	if (RAMCAST_UNLIKELY(mark > island->size))
+		return -1;
+	/* Rewind-only in practice (Hunk FreeToLowMark). Growing via release
+	 * is allowed if mark <= size but exposes uninitialized memory;
+	 * caller owns zeroing. Always bump epoch: buffer handles past mark
+	 * are stale, same contract as Clear/Erase (conservative). */
+	island->used = mark;
+	island->epoch++;
+	if (island->used == 0)
+		island->buffer_mode = 0;
+	return 0;
+}
+
+RAMCAST_ATTR_COLD int Mem_CheckGuards(ramcast_island_t island) {	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC)) return 1;
 
 	int ok = 1;
 
