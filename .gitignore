@@ -37,9 +37,6 @@
 !tools/
 !tools/*.sh
 
-# 7. Allow TODO
-!TODO.md
-
 # 7.0 Allow scripts
 
 !scripts/
