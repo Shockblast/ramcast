@@ -30,7 +30,10 @@ Allocates with a tag for bulk operations.
 - Preferred tags: `RC_TAG_USER_BASE + X`.
 
 ### `void *Mem_Calloc(size_t n, size_t size)`
-Allocate + zero-initialize.
+Allocate + zero-initialize (overflow-checked, returns NULL on overflow).
+
+### `void *Mem_CallocTagged(size_t n, size_t size, int tag)`
+Tagged allocate + zero-initialize (overflow-checked).
 
 ### `void *Mem_Realloc(void *ptr, size_t size)`
 Resize allocation. Copies old data. Returns NULL for island pointers.
@@ -200,6 +203,36 @@ Tamaño del rango de la región.
 Enumeración (patrón First/Next).
 
 Alias legacy: `mem_region_t`, `Mem_RegionCreateTagged`.
+
+---
+
+## Linker --wrap Interceptors (optional, `libramcast_wrap_*`)
+
+Routes third-party `malloc/free/calloc/realloc/memalign` through ramcast.
+Link the wrap lib plus linker flags (the base lib never defines `__wrap_*`
+so Valgrind/ASAN builds stay clean by not linking it):
+
+```makefile
+LDFLAGS += -lramcast_wrap_pc -lramcast_pc -Wl,--wrap=malloc \
+           -Wl,--wrap=free -Wl,--wrap=calloc -Wl,--wrap=realloc \
+           -Wl,--wrap=memalign
+```
+
+Do NOT add `--wrap=posix_memalign` (the Linux backend reserves its pool
+with it). `strdup/strndup` need no wrapper; they call `malloc` internally.
+
+### `void Mem_WrapSetTag(int tag)` / `int Mem_WrapGetTag(void)`
+Tag for wrapped allocations. Prefer a managed-only tag: island (bump)
+pointers are no-ops in `__wrap_free` and `__wrap_realloc` returns NULL for
+them (old pointer preserved), mirroring `Mem_Realloc`.
+
+### `void Mem_WrapSetFallback(Mem_WrapFallbackFn fn, void *ctx)` / `void Mem_WrapClearFallback(void)`
+Embedder hook consulted BEFORE ramcast; return NULL to decline. The `zero`
+flag is 1 on the calloc path (the returned block must already be zeroed).
+
+```c
+typedef void *(*Mem_WrapFallbackFn)(size_t size, size_t align, int zero, void *ctx);
+```
 
 ---
 

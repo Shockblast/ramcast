@@ -42,7 +42,7 @@
 | `USE_SH4ZAM` | `yes` | SH4ZAM memcpy on Dreamcast |
 | `USE_SQ` | `yes` | Store Queue writes (Dreamcast) |
 | `WITH_MEM_LOGGING` | `no` | Enable `RAMCAST_LOG()` in the base library |
-| `RAMCAST_INTERNAL_KB` | `128` | Internal universe size in KB (use 512+ for debug-companion sessions) |
+| `RAMCAST_INTERNAL_KB` | `32` | Internal universe size in KB (use 512+ for debug-companion sessions) |
 
 **PC:** builds with `gcc` (native). **PC 32-bit:** `make pc32`, `make debug_pc32` (-m32). **Dreamcast:** `sh-elf-gcc` via KOS.
 
@@ -60,11 +60,12 @@ include/ramcast/
   dreamcast/internal/    → Dreamcast-specific headers (SH-4, 32B cache, IRQ lock)
   linux/internal/        → Linux-specific headers (pthread lock, emulated cache)
 src/
-  core.c                 → global state + Mem_Init + Internal Island (configurable, default 128 KB)
+  core.c                 → global state + Mem_Init + Internal Island (configurable, default 32 KB)
   island.c               → island create/alloc/clear/erase/destroy + lock/unlock
   buffer.c               → named buffer API (STATIC/DYNAMIC)
   region.c               → named region API (hierarchical breakdown, Phase 2)
   managed.c              → managed heap: alloc/free/realloc/tags (doubly-linked free-list, first-fit)
+ wrap/ramcast_wrap.c    → optional linker --wrap interceptors (libramcast_wrap_*; tag + fallback hook)
   stats.c                → Mem_Stats, Mem_DumpMap, Mem_Check (full integrity)
   debug_stubs.c          → weak no-op stubs for all debug hooks
   debug/                 → strong debug companion implementations
@@ -305,7 +306,7 @@ void Mem_IslandUnlock(ramcast_island_t island);
 ### 8. Internal Island
 
 Carved from the top of the audited pool on every `Mem_Init`. Size is configurable
-via `RAMCAST_INTERNAL_KB` (default 128, 512+ for debug companion sessions).
+via `RAMCAST_INTERNAL_KB` (default 32, 512+ for debug companion sessions).
 Used by:
 - Debug companion: tracker hash table, tracker nodes, debug state
 - DYNAMIC buffer headers: via `ramcast_internal_alloc(size, align)`

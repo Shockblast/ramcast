@@ -28,6 +28,7 @@ RAMCAST_ATTR_MALLOC void *Mem_Alloc(size_t size);
 RAMCAST_ATTR_MALLOC void *Mem_AllocTagged(size_t size, int tag);
 void Mem_Free(void *ptr);
 RAMCAST_ATTR_MALLOC void *Mem_Calloc(size_t n, size_t size);
+RAMCAST_ATTR_MALLOC void *Mem_CallocTagged(size_t n, size_t size, int tag);
 RAMCAST_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size);
 size_t Mem_BlockSize(void *ptr);
 RAMCAST_ATTR_MALLOC char *Mem_StrDup(const char *str);

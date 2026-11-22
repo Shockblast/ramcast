@@ -36,7 +36,7 @@ ifdef KOS_BASE
   KOS_AVAILABLE := 1
 else
   ifneq ($(MAKECMDGOALS),)
-    NON_KOS_GOALS := pc pc32 test test_pc test_pc32 demo_pc demo_pc32 \
+    NON_KOS_GOALS := pc pc32 wrap_pc wrap_pc32 test test_pc test_pc32 test_wrap_pc demo_pc demo_pc32 \
                      debug_pc debug_pc32 test_debug_pc test_debug_pc32 demo_debug_pc \
                      install_dreamcast install_linux install_linux32 \
                      uninstall_dreamcast uninstall_linux uninstall_linux32 \
@@ -129,7 +129,8 @@ else
   MEM_LOG_FLAG := -DWITH_MEM_LOGGING=0
 endif
 
-# Internal universe size in KB (default: lean 128 KB release).
+# Internal universe size in KB (default 32 KB: release needs <3 KB for
+# buffer headers; the rest stays with the game).
 # Old config.mk files without this var still work via the fallback below.
 # Raise to 512+ for debug-companion sessions (tracker needs ~330 KB).
 ifeq ($(origin RAMCAST_INTERNAL_KB),undefined)
@@ -196,6 +197,19 @@ TARGET_DEBUG_PC   := $(LIB_DIR)/libramcast_debug_pc.a
 TARGET_DEBUG_PC32 := $(LIB_DIR)/libramcast_debug_pc32.a
 TARGET_DEBUG_DC   := $(LIB_DIR)/libramcast_debug_dc.a
 
+# Optional linker --wrap interceptors (third-party malloc/free routing).
+# Separate libs so the base lib never forces wrapped mode (Valgrind/ASAN
+# builds simply don't link these). Link with -Wl,--wrap=malloc,free,
+# calloc,realloc,memalign (see include/ramcast/wrap.h).
+WRAP_SRC := src/wrap/ramcast_wrap.c
+WRAP_OBJS_PC   := $(addprefix $(BUILD_PC)/,$(WRAP_SRC:.c=.o))
+WRAP_OBJS_PC32 := $(addprefix $(BUILD_PC32)/,$(WRAP_SRC:.c=.o))
+WRAP_OBJS_HW   := $(addprefix $(BUILD_HW)/,$(WRAP_SRC:.c=.o))
+TARGET_WRAP_PC   := $(LIB_DIR)/libramcast_wrap_pc.a
+TARGET_WRAP_PC32 := $(LIB_DIR)/libramcast_wrap_pc32.a
+TARGET_WRAP_DC   := $(LIB_DIR)/libramcast_wrap_dc.a
+WRAP_LDFLAGS := -Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=memalign
+
 # ------------------------------------------------------ #
 # Default                                                 #
 # ------------------------------------------------------ #
@@ -248,7 +262,7 @@ $(TARGET_PC): $(OBJS_PC)
 	$(call print_cmd,STRIP,$@)
 	$(Q)strip -g $@
 
-pc: $(TARGET_PC)
+pc: $(TARGET_PC) $(TARGET_WRAP_PC)
 
 # ------------------------------------------------------ #
 # PC 32-bit — C rules (x86, -m32)                       #
@@ -265,7 +279,28 @@ $(TARGET_PC32): $(OBJS_PC32)
 	$(call print_cmd,STRIP,$@)
 	$(Q)strip -g $@
 
-pc32: $(TARGET_PC32)
+pc32: $(TARGET_PC32) $(TARGET_WRAP_PC32)
+
+# ------------------------------------------------------ #
+# Wrap Library (optional --wrap interceptors)             #
+# ------------------------------------------------------ #
+# Generic pattern rules above already compile
+# build/*/src/wrap/ramcast_wrap.o; just archive per platform.
+$(TARGET_WRAP_PC): $(WRAP_OBJS_PC)
+	$(call print_cmd,AR[PC_WRAP],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)ar rcs $@ $^
+	$(Q)strip -g $@
+
+$(TARGET_WRAP_PC32): $(WRAP_OBJS_PC32)
+	$(call print_cmd,AR[PC32_WRAP],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)ar rcs $@ $^
+	$(Q)strip -g $@
+
+wrap_pc: $(TARGET_WRAP_PC)
+
+wrap_pc32: $(TARGET_WRAP_PC32)
 
 # ------------------------------------------------------ #
 # Debug Library (PC) — always logging ON                  #
@@ -284,7 +319,7 @@ $(TARGET_DEBUG_PC): $(DEBUG_OBJS_PC)
 	$(call print_cmd,STRIP,$@)
 	$(Q)strip -g $@
 
-debug_pc: $(TARGET_PC) $(TARGET_DEBUG_PC)
+debug_pc: $(TARGET_PC) $(TARGET_WRAP_PC) $(TARGET_DEBUG_PC)
 
 # ------------------------------------------------------ #
 # Debug Library (PC 32-bit)                               #
@@ -303,10 +338,10 @@ $(TARGET_DEBUG_PC32): $(DEBUG_OBJS_PC32)
 	$(call print_cmd,STRIP,$@)
 	$(Q)strip -g $@
 
-debug_pc32: $(TARGET_PC32) $(TARGET_DEBUG_PC32)
+debug_pc32: $(TARGET_PC32) $(TARGET_WRAP_PC32) $(TARGET_DEBUG_PC32)
 
 ifdef KOS_AVAILABLE
-dc: $(TARGET_HW)
+dc: $(TARGET_HW) $(TARGET_WRAP_DC)
 endif
 
 # ------------------------------------------------------ #
@@ -327,7 +362,16 @@ $(TARGET_DEBUG_DC): $(DEBUG_OBJS_HW)
 	$(call print_cmd,STRIP,$@)
 	$(Q)$(KOS_STRIP) -g $@
 
-debug_dc: $(TARGET_HW) $(TARGET_DEBUG_DC)
+$(TARGET_WRAP_DC): $(WRAP_OBJS_HW)
+	$(call print_cmd,AR[DC_WRAP],$@)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(KOS_AR) rcs $@ $^
+	$(call print_cmd,STRIP,$@)
+	$(Q)$(KOS_STRIP) -g $@
+
+debug_dc: $(TARGET_HW) $(TARGET_WRAP_DC) $(TARGET_DEBUG_DC)
+
+wrap_dc: $(TARGET_WRAP_DC)
 endif
 
 # ------------------------------------------------------ #
@@ -436,6 +480,18 @@ $(BIN_DIR)/linux32/%_pc32: tests/%.c $(TARGET_PC32)
 	$(call print_cmd,CC[PC32_TEST],$<)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)gcc $(PC32_CFLAGS) -o $@ $< $(PC32_LDFLAGS)
+
+# ------------------------------------------------------ #
+# Wrap Interceptor Test (PC, linked with --wrap)          #
+# ------------------------------------------------------ #
+WRAP_TEST_BIN := $(BIN_DIR)/linux/test_wrap_pc
+
+test_wrap_pc: $(TARGET_PC) $(TARGET_WRAP_PC)
+	@echo "====> Building + running wrap test..."
+	$(Q)mkdir -p $(dir $(WRAP_TEST_BIN))
+	$(Q)gcc $(PC_CFLAGS) -o $(WRAP_TEST_BIN) tests/test_wrap.c \
+		-L$(LIB_DIR) -lramcast_wrap_pc -lramcast_pc -pthread $(WRAP_LDFLAGS)
+	$(Q)$(WRAP_TEST_BIN)
 
 # ------------------------------------------------------ #
 # PC Debug Tests                                           #
@@ -571,12 +627,16 @@ ifdef KOS_AVAILABLE
 
 KOS_ADDONS_DIR ?= $(KOS_BASE)/addons
 
-install_dreamcast: $(TARGET_HW)
+install_dreamcast: $(TARGET_HW) $(TARGET_WRAP_DC)
 	@echo "====> Installing ramcast (Dreamcast) to $(KOS_ADDONS_DIR)..."
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/dreamcast
 	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include/ramcast
 	$(Q)cp -r $(INC_DIR)/ramcast/. $(KOS_ADDONS_DIR)/include/ramcast/
 	$(Q)cp $(TARGET_HW) $(KOS_ADDONS_DIR)/lib/dreamcast/
+	$(Q)if [ -f $(TARGET_WRAP_DC) ]; then \
+		cp $(TARGET_WRAP_DC) $(KOS_ADDONS_DIR)/lib/dreamcast/; \
+		echo "  + wrap lib installed"; \
+	fi
 	$(Q)if [ -f $(TARGET_DEBUG_DC) ]; then \
 		cp $(TARGET_DEBUG_DC) $(KOS_ADDONS_DIR)/lib/dreamcast/; \
 		echo "  + debug lib installed"; \
@@ -586,6 +646,7 @@ install_dreamcast: $(TARGET_HW)
 uninstall_dreamcast:
 	@echo "====> Uninstalling ramcast (Dreamcast) from $(KOS_ADDONS_DIR)..."
 	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast_dc.a
+	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast_wrap_dc.a
 	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast_debug_dc.a
 	$(Q)rm -rf $(KOS_ADDONS_DIR)/include/ramcast
 	@echo "Uninstalled! Library + header tree removed."
@@ -607,10 +668,14 @@ endif
 INSTALL_PC_LIB_DIR ?= /usr/local/lib
 INSTALL_PC_INC_DIR ?= /usr/local/include
 
-install_linux: $(TARGET_PC)
+install_linux: $(TARGET_PC) $(TARGET_WRAP_PC)
 	@echo "====> Installing ramcast (Linux 64-bit) to $(INSTALL_PC_LIB_DIR)..."
 	$(Q)mkdir -p $(INSTALL_PC_LIB_DIR) $(INSTALL_PC_INC_DIR)/ramcast
 	$(Q)cp $(TARGET_PC) $(INSTALL_PC_LIB_DIR)/libramcast_pc.a
+	$(Q)if [ -f $(TARGET_WRAP_PC) ]; then \
+		cp $(TARGET_WRAP_PC) $(INSTALL_PC_LIB_DIR)/; \
+		echo "  + wrap lib installed"; \
+	fi
 	$(Q)if [ -f $(TARGET_DEBUG_PC) ]; then \
 		cp $(TARGET_DEBUG_PC) $(INSTALL_PC_LIB_DIR)/; \
 		echo "  + debug lib installed"; \
@@ -622,13 +687,18 @@ uninstall_linux:
 	@echo "====> Uninstalling ramcast (Linux 64-bit) from $(INSTALL_PC_LIB_DIR)..."
 	@echo "  Note: Headers are shared with 32-bit. Use 'uninstall_all' to remove everything."
 	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast_pc.a
+	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast_wrap_pc.a
 	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast_debug_pc.a
 	@echo "Removed library. (Headers still in place.)"
 
-install_linux32: $(TARGET_PC32)
+install_linux32: $(TARGET_PC32) $(TARGET_WRAP_PC32)
 	@echo "====> Installing ramcast (Linux 32-bit) to $(INSTALL_PC_LIB_DIR)..."
 	$(Q)mkdir -p $(INSTALL_PC_LIB_DIR) $(INSTALL_PC_INC_DIR)/ramcast
 	$(Q)cp $(TARGET_PC32) $(INSTALL_PC_LIB_DIR)/libramcast_pc32.a
+	$(Q)if [ -f $(TARGET_WRAP_PC32) ]; then \
+		cp $(TARGET_WRAP_PC32) $(INSTALL_PC_LIB_DIR)/; \
+		echo "  + wrap lib installed"; \
+	fi
 	$(Q)if [ -f $(TARGET_DEBUG_PC32) ]; then \
 		cp $(TARGET_DEBUG_PC32) $(INSTALL_PC_LIB_DIR)/; \
 		echo "  + debug lib installed"; \
@@ -640,6 +710,7 @@ uninstall_linux32:
 	@echo "====> Uninstalling ramcast (Linux 32-bit) from $(INSTALL_PC_LIB_DIR)..."
 	@echo "  Note: Headers are shared with 64-bit. Use 'uninstall_all' to remove everything."
 	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast_pc32.a
+	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast_wrap_pc32.a
 	$(Q)rm -f $(INSTALL_PC_LIB_DIR)/libramcast_debug_pc32.a
 	@echo "Removed library. (Headers still in place.)"
 
@@ -694,4 +765,4 @@ cleanall: clean
 # line. Without these, header-only changes (e.g. tests/dreamcast/screen.h)
 # silently skip recompiling dependents (stale binaries on the SD card).
 
-.PHONY: all pc pc32 test test-bin test_pc test_pc32 example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_all check config clean cleanall debug_pc debug_pc32 debug_dc test_debug_pc test_debug_pc32
+.PHONY: all pc pc32 wrap_pc wrap_pc32 test test-bin test_pc test_pc32 test_wrap_pc example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_all check config clean cleanall debug_pc debug_pc32 debug_dc test_debug_pc test_debug_pc32

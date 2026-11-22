@@ -111,8 +111,19 @@ RAMCAST_ATTR_MALLOC void *Mem_Alloc(size_t size) {
 }
 
 RAMCAST_ATTR_MALLOC void *Mem_Calloc(size_t n, size_t size) {
+	if (n != 0 && size > (size_t)-1 / n)
+		return NULL;
 	size_t total = n * size;
 	void *ptr = Mem_AllocTagged(total, RC_TAG_NONE);
+	if (ptr) Mem_Set(ptr, 0, total);
+	return ptr;
+}
+
+RAMCAST_ATTR_MALLOC void *Mem_CallocTagged(size_t n, size_t size, int tag) {
+	if (n != 0 && size > (size_t)-1 / n)
+		return NULL;
+	size_t total = n * size;
+	void *ptr = Mem_AllocTagged(total, tag);
 	if (ptr) Mem_Set(ptr, 0, total);
 	return ptr;
 }
