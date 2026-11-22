@@ -78,7 +78,6 @@ Commands:
   debug-test-pc32  Build and run debug tests (32-bit)
   demo-pc          Build and run PC demo (64-bit)
   demo-pc32        Build and run PC demo (32-bit)
-  ramview          Build RAMView CLI + GUI for host
   pc               Build PC library + debug companion (64-bit)
   pc32             Build PC 32-bit library + debug companion
   example          Build DC example (bin/dreamcast/demo.elf)
@@ -195,13 +194,6 @@ task_demo_pc32() {
 	print_header "Building and running PC 32-bit demo..."
 	run_make demo_pc32
 	print_header "PC 32-bit demo complete!"
-}
-
-task_ramview() {
-	print_header "Building RAMView CLI + GUI (host)..."
-	COMPILE_HOST=1 run_make ramview_cli
-	COMPILE_HOST=1 run_make ramview_gui
-	print_header "Done! bin/linux/ramview_cli + bin/linux/ramview_gui"
 }
 
 task_all() {
@@ -341,7 +333,6 @@ case "$CMD" in
 	example) task_example ;;
 	demo-pc) task_demo_pc ;;
 	demo-pc32) task_demo_pc32 ;;
-	ramview) task_ramview ;;
 	pc)      task_pc ;;
 	pc32)    task_pc32 ;;
 	all)     task_all ;; 

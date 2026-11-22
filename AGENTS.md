@@ -25,10 +25,6 @@
 | `make test_pc` | Build and run tests on PC |
 | `make test_debug_pc` | Build and run debug companion tests |
 | `make demo_pc` | Build and run demo |
-| `make test_ipc_pc` | IPC server integration test |
-| `make test_client` | Build the `bin/linux/test_ramcast_client` test app |
-| `make ramview_cli` | Build the RAMView console client (host) |
-| `make ramview_gui` | Build the RAMView GUI (ImGui+SDL2, host; requires `libsdl2-dev`) |
 | `make dc` / `make debug_dc` | Dreamcast (requires KOS) → `lib/libramcast_dc.a` + debug |
 | `make config` | Show current configuration |
 | `make check` | Verify toolchain |
@@ -76,7 +72,6 @@ src/
     crash.c              → post-mortem crash dump
     guard.c              → island guard verification
     snapshot.c           → Mem_DebugSnapshot: binary core dump (PC)
-    ipc.c                → IPC server (RAMView): Unix/TCP socket, metrics/events, control; GET_TREE handler (Phase 2: hierarchical named-region tree)
   platform/
     dispatch.c           → platform_mem_* routing → dc_* or linux_* (#ifdef PLATFORM_*)
     dreamcast/           → sbrk, IRQ lock, SQ hardware, SH-4 asm
@@ -226,8 +221,6 @@ Available stubs (all `__attribute__((weak))`):
 | `ramcast_debug_lifecycle_init()` | Initialize debug companion |
 | `ramcast_debug_lifecycle_shutdown()` | Shut down debug companion |
 | `ramcast_debug_crash_dump(trigger)` | Post-mortem crash dump |
-| `ramcast_debug_ipc_notify(category)` | Mark metrics as dirty (dedupe + 20 Hz throttle) |
-| `ramcast_debug_ipc_event(category, ptr, size, tag, file, line)` | Push a typed event to the IPC stream |
 
 ### Lifecycle
 

@@ -1,9 +1,9 @@
 /* region.c — Regiones de memoria con nombre (desglose jerárquico).
  *
- * Fase 2 del monitoreo RAMView. API opcional: la app etiqueta sub-rangos de
- * un island (p.ej. dentro de un buffer: "leafs", "faces", "lightmap") para
- * que el servidor IPC pueda mostrar un árbol conservativo
- * (used = suma de hijos + resto sin nombre + free). Zero-cargo si no se usa.
+ * API opcional: la app etiqueta sub-rangos de un island (p.ej. dentro de un
+ * buffer: "leafs", "faces", "lightmap") para reportes jerárquicos
+ * conservativos (used = suma de hijos + resto sin nombre + free).
+ * Zero-cargo si no se usa.
  *
  * Los nodos se guardan en el Internal Island para no comer memoria de usuario.
  */

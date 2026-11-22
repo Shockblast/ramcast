@@ -35,8 +35,7 @@
 !examples/
 !examples/*.c
 !tools/
-!tools/ramview/
-!tools/ramview/*
+!tools/*.sh
 
 # 7. Allow TODO
 !TODO.md
@@ -45,11 +44,6 @@
 
 !scripts/
 !scripts/*.sh
-
-# 7.1 GLobal allow for nondeterministic paths, then re-block everything inside
-!external/
-external/*
-!external/imgui/
 
 # 8. Don't ignore this file itself
 !.gitignore

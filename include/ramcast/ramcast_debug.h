@@ -31,31 +31,7 @@ void Mem_DebugCanaryReport(void);
 void Mem_DebugCrashDump(void);
 void Mem_DebugSnapshot(const char *path);
 
-/* --- IPC monitoring (RAMView). Only meaningful when server is started. ---
- * El debug companion sirve getstream de métricas/eventos a una herramienta
- * externa. v0: Linux/af_unix/TCP. Son stubs débiles si no se linkea debug. */
-
-/* Arranca el servidor IPC sobre un socket Unix (path). Retorna 0=OK. */
-int  Mem_DebugServerStartUnix(const char *socket_path);
-
-/* Arranca el servidor IPC sobre TCP (port). Retorna 0=OK. */
-int  Mem_DebugServerStartTcp(uint16_t port);
-
-/* Detiene el servidor IPC. */
-void Mem_DebugServerStop(void);
-
-/* Alternativa sin-thread: procesa las colas del servidor IPC desde el main
- * loop de la app (en vez de que el companion use su propio hilo). */
-void Mem_DebugServerPoll(void);
-
 /* --- Internal hooks (weak overridden by libramcast_debug) --- */
-
-/* Marca que las métricas cambiaron (dedupe + throttle a 20 Hz). */
-void ramcast_debug_ipc_notify(unsigned int category);
-
-/* Empuja un evento tipado al stream del servidor IPC (si está activo). */
-void ramcast_debug_ipc_event(unsigned int category, uint64_t ptr,
-                             size_t size, int tag, const char *file, int line);
 
 void ramcast_debug_log(int level, const char *file, int line,
                        const char *fmt, ...);
