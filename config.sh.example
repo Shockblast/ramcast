@@ -4,25 +4,23 @@
 # ==============================================================================
 # This file centralizes all parameters for the development scripts.
 # Copy this to 'config.sh' and modify values to match your environment.
+# ${VAR:-default} keeps env overrides working (see COMPILE_HOST below).
 
-# --- Dreamcast Configuration (DC only) ---
+# --- KOSAIO Container Configuration ---
 # Name or ID of the container running the KOS toolchain
-CONTAINER_NAME="KOSAIO"
+CONTAINER_NAME="${CONTAINER_NAME:-KOSAIO}"
 
 # Internal path to the project directory inside the container
-PROJECT_DIR="/opt/projects/ramcast"
+# Adjust this to match where you mount ramcast in the container
+PROJECT_DIR="${PROJECT_DIR:-/opt/projects/ramcast}"
 
 # Command to source the KOS environment inside the container
-SOURCE_ENV="source /opt/toolchains/dc/kos/environ.sh"
+SOURCE_ENV="${SOURCE_ENV:-source /opt/toolchains/dc/kos/environ.sh}"
 
 # Path to Flycast emulator
-FLYCAST_BIN="./emu/flycast"
+FLYCAST_BIN="${FLYCAST_BIN:-./emu/flycast}"
 
-# GDB settings for debugging on emulator
-GDB_HOST="localhost"
-GDB_PORT="3263"
-
-# --- Workflow Configuration ---
+# --- Compile Location ---
 # Where the ramcast script runs 'make':
 #   0 = container preferred, host KOS fallback for DC targets (default)
 #   1 = host forced (requires KOS_BASE + sh-elf-gcc for DC targets)
