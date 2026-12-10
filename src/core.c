@@ -17,6 +17,7 @@ uint8_t *ramcast_managed_heap_end = NULL;
 /* Internal Island - separate debug universe */
 uint8_t *ramcast_internal_base = NULL;
 size_t   ramcast_internal_used = 0;
+size_t   ramcast_internal_size = 0;
 
 #ifdef PLATFORM_LINUX
 pthread_mutex_t managed_mutex;
@@ -151,6 +152,7 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 		uintptr_t base = (uintptr_t)ramcast_pool + ramcast_pool_total - internal_size;
 		ramcast_internal_base = (uint8_t *)base;
 		ramcast_internal_used = 0;
+		ramcast_internal_size = internal_size;
 
 		/* Shrink the visible pool so islands created below (managed heap,
 		   StaticPool, HunkPool) never overlap the internal universe. */
@@ -311,8 +313,15 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 	void *ptrs[RAMCAST_FREETAG_MAX_BATCH];
 	size_t sizes[RAMCAST_FREETAG_MAX_BATCH];
 	ramcast_island_t isls[RAMCAST_FREETAG_MAX_BATCH];
+	uint32_t isl_epochs[RAMCAST_FREETAG_MAX_BATCH];
 	int count = 0, isl_count = 0;
+	int isl_truncated = 0;
+	int first = 1;
 
+	/* Managed blocks are processed in batches until none remain:
+	 * a single batch used to silently skip blocks beyond the cap.
+	 * Islands are collected once, on the first pass. */
+	for (;;) {
 	RAMCAST_LOCK();
 	ramcast_block_t *curr = ramcast_fast_head;
 	while (curr && count < RAMCAST_FREETAG_MAX_BATCH) {
@@ -323,12 +332,17 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 		}
 		curr = curr->next;
 	}
+	if (!first) isl_count = 0;
 	struct ramcast_island_s *isl = ramcast_island_head;
-	while (isl && isl_count < RAMCAST_FREETAG_MAX_BATCH) {
-		if (isl->tag == tag && isl->magic == RAMCAST_ISLAND_MAGIC)
-			isls[isl_count++] = isl;
+	while (isl && first && isl_count < RAMCAST_FREETAG_MAX_BATCH) {
+		if (isl->tag == tag && isl->magic == RAMCAST_ISLAND_MAGIC) {
+			isls[isl_count] = isl;
+			isl_epochs[isl_count] = isl->epoch;
+			isl_count++;
+		}
 		isl = isl->next;
 	}
+	if (first && isl) isl_truncated = 1;
 	int truncated = (count >= RAMCAST_FREETAG_MAX_BATCH);
 	RAMCAST_UNLOCK();
 
@@ -338,8 +352,13 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 			wipe_size -= RAMCAST_CANARY_SIZE;
 		Mem_ZeroSQ(ptrs[i], wipe_size);
 	}
-	for (int i = 0; i < isl_count; i++)
-		Mem_EraseIsland(isls[i]);
+	for (int i = 0; i < isl_count; i++) {
+		/* Revalidate generation: the island may have been cleared
+		 * (epoch moved) while we were unlocked. */
+		if (isls[i]->magic == RAMCAST_ISLAND_MAGIC &&
+		    isls[i]->epoch == isl_epochs[i])
+			Mem_EraseIsland(isls[i]);
+	}
 
 	RAMCAST_LOCK();
 	for (int i = 0; i < count; i++) {
@@ -349,12 +368,24 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 			continue;
 		if (b->magic != RAMCAST_BLOCK_MAGIC || b->free || b->tag != tag)
 			continue;
+		/* Same pointer+tag but a different size means the block
+		 * was freed and reallocated during the unlocked window:
+		 * wiping/freeing with the stale size could overrun it. */
+		if (b->size != sizes[i])
+			continue;
 		ramcast_free_locked(ptrs[i]);
 	}
 	RAMCAST_UNLOCK();
 
-	if (truncated)
-		RAMCAST_LOG("[RAMCAST WARN] Mem_EraseTag(%d): hit batch limit (%d)\n", tag, RAMCAST_FREETAG_MAX_BATCH);
+	first = 0;
+	if (!truncated)
+		break;
+	/* Batch was full: loop to collect the next batch. If that
+	 * scan finds nothing, the next iteration breaks via !truncated. */
+	}
+
+	if (isl_truncated)
+		RAMCAST_LOG("[RAMCAST WARN] Mem_EraseTag(%d): island batch limit (%d) hit; some islands not erased\n", tag, RAMCAST_FREETAG_MAX_BATCH);
 }
 
 void RAMCAST_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {

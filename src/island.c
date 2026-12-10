@@ -3,18 +3,28 @@
 #include <ramcast/ramcast.h>
 
 RAMCAST_ATTR_COLD ramcast_island_t Mem_CreateIsland(const char *name, size_t size, int tag, ramcast_type_t type) {
-	RAMCAST_LOCK();
+	/* Auto-init before locking (Mem_Init initializes the Linux mutex). */
 	if (RAMCAST_UNLIKELY(!ramcast_pool)) Mem_Init(&(MemConfig){0});
+	RAMCAST_LOCK();
+	if (RAMCAST_UNLIKELY(!ramcast_pool)) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 
 	/* Align size to 32 bytes */
 	size = RAMCAST_ALIGN_32(size);
 
 	/* Calculate total overhead: [Header] [Padding] [GuardStart] [Data] [GuardEnd] */
 	size_t header_size = RAMCAST_ALIGN_32(sizeof(struct ramcast_island_s));
+	if (RAMCAST_UNLIKELY(size > (size_t)-1 - header_size - (RAMCAST_ISLAND_GUARD_SIZE * 2))) {
+		RAMCAST_LOG("[RAMCAST ERROR] OOM creating Sequential Island (Tag %d, Size %zu)\n", tag, size);
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 	size_t total_needed = header_size + (RAMCAST_ISLAND_GUARD_SIZE * 2) + size;
 
-	/* Safety Check */
-	if (RAMCAST_UNLIKELY(ramcast_current_floor + total_needed > ramcast_pool + ramcast_pool_total)) {
+	/* Safety Check (subtraction form: no pointer overflow) */
+	if (RAMCAST_UNLIKELY(total_needed > (size_t)((ramcast_pool + ramcast_pool_total) - ramcast_current_floor))) {
 		RAMCAST_LOG("[RAMCAST ERROR] OOM creating Sequential Island (Tag %d, Size %zu)\n", tag, size);
 		RAMCAST_UNLOCK();
 		return NULL;
@@ -33,6 +43,7 @@ RAMCAST_ATTR_COLD ramcast_island_t Mem_CreateIsland(const char *name, size_t siz
 	island->epoch = 1;
 	island->buffer_mode = 0;
 	island->locked = 0;
+	island->buffer_head = NULL;
 	
 	if (name) {
 		snprintf(island->name, sizeof(island->name), "%s", name);
@@ -101,8 +112,34 @@ RAMCAST_ATTR_HOT void *Mem_IslandAlloc(ramcast_island_t island, size_t size) {
 	return ptr;
 }
 
+/* Floyd-cycle-safe reachability: is `target` reachable from `start`
+ * following fallback links? A fallback cycle fed back into
+ * Mem_IslandAlloc would recurse forever, so reject creating one. */
+static int island_chain_reaches(ramcast_island_t start, ramcast_island_t target) {
+	if (!start || !target) return 0;
+	ramcast_island_t slow = start, fast = start;
+	while (fast && fast->fallback) {
+		if (slow == target || fast == target || fast->fallback == target)
+			return 1;
+		slow = slow->fallback;
+		fast = fast->fallback->fallback;
+		if (fast && slow == fast) break; /* pre-existing cycle */
+	}
+	return slow == target || fast == target;
+}
+
 void Mem_SetFallback(ramcast_island_t primary, ramcast_island_t fallback) {
-	if (primary) primary->fallback = fallback;
+	if (!primary) return;
+	if (fallback == primary) {
+		RAMCAST_LOG("[RAMCAST WARN] Mem_SetFallback: self-fallback on '%s' ignored.\n", primary->name);
+		return;
+	}
+	if (fallback && island_chain_reaches(fallback, primary)) {
+		RAMCAST_LOG("[RAMCAST WARN] Mem_SetFallback: '%s'->'%s' would create a cycle; ignored.\n",
+		            primary->name, fallback->name);
+		return;
+	}
+	primary->fallback = fallback;
 }
 
 ramcast_island_t Mem_FindIsland(const char *name) {
@@ -135,6 +172,7 @@ RAMCAST_ATTR_HOT void Mem_ClearIsland(ramcast_island_t island) {
 
 	island->epoch++;
 	island->used = 0;
+	island->buffer_head = NULL;
 }
 
 
@@ -149,10 +187,20 @@ RAMCAST_ATTR_HOT void Mem_EraseIsland(ramcast_island_t island) {
 
 	island->epoch++;
 	island->used = 0;
+	island->buffer_head = NULL;
 }
 
 void Mem_DestroyIsland(ramcast_island_t island) {
 	if (!island || island->magic != RAMCAST_ISLAND_MAGIC) return;
+
+	/* The System island backs the managed heap (ramcast_fast_head).
+	 * Destroying it would leave the heap pointing into reusable
+	 * pool memory. Managed islands are for the allocator's lifetime. */
+	if (island->strategy == MEM_STRATEGY_MANAGED) {
+		RAMCAST_LOG("[RAMCAST ERROR] Mem_DestroyIsland: '%s' is the managed-heap island; refusing.\n",
+		            island->name);
+		return;
+	}
 
 	RAMCAST_LOCK();
 
@@ -249,7 +297,8 @@ RAMCAST_ATTR_HOT int Mem_IslandRelease(ramcast_island_t island, size_t mark) {
 	 * caller owns zeroing. Always bump epoch: buffer handles past mark
 	 * are stale, same contract as Clear/Erase (conservative). */
 	island->used = mark;
-	island->epoch++;
+	island->epoch++; /* conservative: invalidates all buffer handles */
+	island->buffer_head = NULL;
 	if (island->used == 0)
 		island->buffer_mode = 0;
 	return 0;

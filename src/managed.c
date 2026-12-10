@@ -4,9 +4,15 @@
 
 /* Internal helper for Tagged Allocation */
 static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
-	MANAGED_LOCK();
+	/* Auto-init BEFORE locking: Mem_Init initializes the Linux mutex,
+	 * and re-initializing a mutex held by this thread is UB. */
 	if (RAMCAST_UNLIKELY(!ramcast_pool)) {
 		Mem_Init(&(MemConfig){0});
+	}
+	MANAGED_LOCK();
+	if (RAMCAST_UNLIKELY(!ramcast_pool || !ramcast_fast_head)) {
+		MANAGED_UNLOCK();
+		return NULL;
 	}
 	
 	/* Removed Mem_Check for performance in hot path */
@@ -44,11 +50,15 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	}
 
 	if (RAMCAST_UNLIKELY(!best)) {
+		/* Unlock before Mem_GetStats: do not depend on the lock
+		 * being recursive for a diagnostic path. */
+		size_t req = size;
+		(void)req; /* only used by RAMCAST_LOG (compiled out when off) */
+		MANAGED_UNLOCK();
 		MemStats st;
 		Mem_GetStats(&st);
 		RAMCAST_LOG("Mem_Alloc: Out of Managed memory! Req: %u, Tag: %d (Pool used: %zu/%zu)\n",
-		            (unsigned int)size, tag, st.total_used, ramcast_pool_total);
-		MANAGED_UNLOCK();
+		            (unsigned int)req, tag, st.total_used, ramcast_pool_total);
 		return NULL;
 	}
 
@@ -135,12 +145,13 @@ RAMCAST_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size) {
 		return NULL;
 	}
 
-	ramcast_block_t *block = (ramcast_block_t *)((uint8_t *)ptr - sizeof(ramcast_block_t));
-	if (block->magic != RAMCAST_BLOCK_MAGIC) {
-		/* Not a managed heap block. Island bump allocators don't support
-		 * individual realloc — the caller must allocate from the managed
-		 * heap if realloc is needed. Log and return NULL; the old pointer
-		 * remains valid for reading until the island is cleared. */
+	/* Never dereference ptr-32 until the pointer is proven to be a
+	 * managed-heap block start. Foreign pointers (libc malloc, mmap,
+	 * stack) may have no readable memory at ptr-32, and island
+	 * pointers have user data there which must not be read as a
+	 * block header. */
+	if (RAMCAST_UNLIKELY(!Mem_IsManaged(ptr) ||
+	                     ((uintptr_t)ptr & (RAMCAST_CACHE_LINE - 1)))) {
 		struct ramcast_island_s *isl = ramcast_island_head;
 		while (isl) {
 			if ((uint8_t *)ptr >= isl->base && (uint8_t *)ptr < isl->base + isl->used) {
@@ -151,6 +162,21 @@ RAMCAST_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size) {
 			}
 			isl = isl->next;
 		}
+		RAMCAST_LOG("Mem_Realloc: Pointer %p is not a managed block.\n", ptr);
+		return NULL;
+	}
+
+	ramcast_block_t *block = (ramcast_block_t *)((uint8_t *)ptr - sizeof(ramcast_block_t));
+	if (block->magic != RAMCAST_BLOCK_MAGIC) {
+		RAMCAST_LOG("Mem_Realloc: Corrupt magic at %p!\n", ptr);
+		return NULL;
+	}
+	if (RAMCAST_UNLIKELY(block->free)) {
+		RAMCAST_LOG("Mem_Realloc: Pointer %p was already freed.\n", ptr);
+		return NULL;
+	}
+	if (RAMCAST_UNLIKELY(size > (size_t)-1 - RAMCAST_CANARY_SIZE)) {
+		RAMCAST_LOG("Mem_Realloc: Size %zu too big!\n", size);
 		return NULL;
 	}
 
@@ -253,6 +279,12 @@ void RAMCAST_ATTR_HOT Mem_Free(void *ptr) {
 size_t Mem_BlockSize(void *ptr) {
 	if (!ptr) return 0;
 
+	/* Only managed block starts have a readable header at ptr-32.
+	 * Foreign/island pointers must not be dereferenced. */
+	if (!Mem_IsManaged(ptr) ||
+	    ((uintptr_t)ptr & (RAMCAST_CACHE_LINE - 1)))
+		return 0;
+
 	/* Managed heap blocks have size in the header */
 	ramcast_block_t *block = (ramcast_block_t *)((uint8_t *)ptr - sizeof(ramcast_block_t));
 	if (block->magic == RAMCAST_BLOCK_MAGIC && !block->free) {
@@ -328,6 +360,7 @@ void Mem_FreeTag(int tag) {
 }
 /* Canary Verification */
 RAMCAST_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
+	(void)label;
 	int dead_count = 0;
 	if (!(ramcast_dbg_flags & RAMCAST_DBG_CANARY)) return 0;
 	ramcast_block_t *block = ramcast_fast_head;

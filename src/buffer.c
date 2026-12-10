@@ -3,17 +3,51 @@
 #include <ramcast/ramcast.h>
 
 static ramcast_buffer_t dynamic_buffers_head = NULL;
+/* Destroyed DYNAMIC headers are recycled here instead of being lost
+ * in the bump-allocated Internal Island forever (FIX-05). */
+static ramcast_buffer_t dynamic_free_head = NULL;
 
 static size_t buf_header_size(void)
 {
 	return RAMCAST_ALIGN_32(sizeof(struct ramcast_buffer_s));
 }
 
+/* Extra tail space reserved for the debug canary so it never sits
+ * inside the user payload (FIX-03). */
+static size_t buf_canary_space(void)
+{
+	return (ramcast_dbg_flags & RAMCAST_DBG_CANARY) ? RAMCAST_CANARY_SIZE : 0;
+}
+
+/* A handle is usable only while its magic matches and, for STATIC
+ * buffers, its epoch matches the island's current epoch. After a
+ * Clear/Erase/Release the island epoch moves on and stale handles
+ * must fail every accessor, not just enumeration (FIX-02). */
+static int buf_valid(ramcast_buffer_t buf)
+{
+	if (!buf || buf->magic != RAMCAST_BUFFER_MAGIC)
+		return 0;
+	if (buf->type == RAMCAST_BUF_STATIC) {
+		if (!buf->island || buf->island->magic != RAMCAST_ISLAND_MAGIC)
+			return 0;
+		if (buf->epoch != buf->island->epoch)
+			return 0;
+	} else if (buf->type != RAMCAST_BUF_DYNAMIC) {
+		return 0;
+	}
+	return 1;
+}
+
 RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreate(ramcast_island_t island,
 	const char *name, size_t size, int tag)
 {
-	RAMCAST_LOCK();
+	/* Auto-init before locking (Mem_Init initializes the Linux mutex). */
 	if (RAMCAST_UNLIKELY(!ramcast_pool)) Mem_Init(&(MemConfig){0});
+	RAMCAST_LOCK();
+	if (RAMCAST_UNLIKELY(!ramcast_pool)) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC ||
 	    !name || size == 0)) {
@@ -26,11 +60,15 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreate(ramcast_island_t island,
 		return NULL;
 	}
 
+	if (RAMCAST_UNLIKELY(size > (size_t)-1 - buf_canary_space() - 31)) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 	size_t header_sz = buf_header_size();
-	size_t capacity = RAMCAST_ALIGN_32(size);
+	size_t capacity = RAMCAST_ALIGN_32(size + buf_canary_space());
 	size_t total = header_sz + capacity;
 
-	if (RAMCAST_UNLIKELY(island->used + total > island->size)) {
+	if (RAMCAST_UNLIKELY(total > island->size - island->used)) {
 		RAMCAST_UNLOCK();
 		return NULL;
 	}
@@ -54,10 +92,23 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreate(ramcast_island_t island,
 	if (name)
 		snprintf(buf->name, sizeof(buf->name), "%s", name);
 
+	/* Append to the island's buffer list (creation order). This
+	 * replaces the old payload scan in First/Next, so destroying
+	 * the first buffer or allocating raw island memory before the
+	 * first buffer no longer breaks enumeration (FIX-06). */
+	if (!island->buffer_head) {
+		island->buffer_head = buf;
+	} else {
+		ramcast_buffer_t tail = island->buffer_head;
+		while (tail->next) tail = tail->next;
+		tail->next = buf;
+	}
+
 	island->used += total;
 
 	ramcast_debug_fill_init(buf->data, buf->size);
-	ramcast_debug_canary_set(buf->data, buf->size);
+	/* Canary lives at capacity-4, in the reserved tail space. */
+	ramcast_debug_canary_set(buf->data, buf->capacity);
 	ramcast_debug_track_alloc(buf->data, buf->capacity, tag, __FILE__, __LINE__);
 
 	RAMCAST_UNLOCK();
@@ -72,22 +123,34 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreateDynamic(const char *name,
 	if (RAMCAST_UNLIKELY(!name || initial_size == 0))
 		return NULL;
 
-	ramcast_buffer_t buf = (ramcast_buffer_t)ramcast_internal_alloc(
-		sizeof(struct ramcast_buffer_s), 32);
+	/* Pop a recycled header if one is available. */
+	RAMCAST_LOCK();
+	ramcast_buffer_t buf = dynamic_free_head;
+	if (buf) dynamic_free_head = buf->next;
+	RAMCAST_UNLOCK();
+
+	if (!buf)
+		buf = (ramcast_buffer_t)ramcast_internal_alloc(
+			sizeof(struct ramcast_buffer_s), 32);
 	if (RAMCAST_UNLIKELY(!buf))
 		return NULL;
 
 	memset(buf, 0, sizeof(*buf));
 
 	buf->data = Mem_AllocTagged(initial_size, tag);
-	if (RAMCAST_UNLIKELY(!buf->data))
+	if (RAMCAST_UNLIKELY(!buf->data)) {
+		/* Recycle the header instead of losing it in the bump pool. */
+		RAMCAST_LOCK();
+		buf->next = dynamic_free_head;
+		dynamic_free_head = buf;
+		RAMCAST_UNLOCK();
 		return NULL;
+	}
 
 	buf->size = initial_size;
 	buf->capacity = initial_size;
 	buf->max_size = max_size;
 	buf->tag = tag;
-	buf->next = dynamic_buffers_head;
 	buf->epoch = 0;
 	buf->type = RAMCAST_BUF_DYNAMIC;
 	buf->island = NULL;
@@ -96,10 +159,16 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreateDynamic(const char *name,
 	if (name)
 		snprintf(buf->name, sizeof(buf->name), "%s", name);
 
+	RAMCAST_LOCK();
+	buf->next = dynamic_buffers_head;
 	dynamic_buffers_head = buf;
+	RAMCAST_UNLOCK();
 
 	ramcast_debug_fill_init(buf->data, buf->size);
-	ramcast_debug_canary_set(buf->data, buf->size);
+	/* No canary_set here: the managed allocator already placed one
+	 * at the end of the block (outside the user payload), and
+	 * Mem_Free verifies it. A second canary at data[size-4] sat
+	 * inside the payload and aborted legitimate full-size use. */
 	ramcast_debug_track_alloc(buf->data, buf->capacity, tag, __FILE__, __LINE__);
 
 	return buf;
@@ -107,49 +176,49 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreateDynamic(const char *name,
 
 RAMCAST_ATTR_HOT void *Mem_BufferData(ramcast_buffer_t buf)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return NULL;
 	return buf->data;
 }
 
 RAMCAST_ATTR_HOT const char *Mem_BufferName(ramcast_buffer_t buf)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return NULL;
 	return buf->name;
 }
 
 RAMCAST_ATTR_HOT size_t Mem_BufferSize(ramcast_buffer_t buf)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return 0;
 	return buf->size;
 }
 
 RAMCAST_ATTR_HOT size_t Mem_BufferCapacity(ramcast_buffer_t buf)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return 0;
 	return buf->capacity;
 }
 
 RAMCAST_ATTR_HOT int Mem_BufferTag(ramcast_buffer_t buf)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return RAMCAST_TAG_NONE;
 	return buf->tag;
 }
 
 RAMCAST_ATTR_HOT ramcast_buf_type_t Mem_BufferType(ramcast_buffer_t buf)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return RAMCAST_BUF_STATIC;
 	return buf->type;
 }
 
 RAMCAST_ATTR_HOT ramcast_island_t Mem_BufferIsland(ramcast_buffer_t buf)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return NULL;
 	return buf->island;
 }
@@ -157,7 +226,7 @@ RAMCAST_ATTR_HOT ramcast_island_t Mem_BufferIsland(ramcast_buffer_t buf)
 RAMCAST_ATTR_HOT void Mem_BufferLoad(ramcast_buffer_t buf,
 	const void *data, size_t size)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC || !data))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf) || !data))
 		return;
 
 	if (RAMCAST_UNLIKELY(size > buf->size))
@@ -168,7 +237,7 @@ RAMCAST_ATTR_HOT void Mem_BufferLoad(ramcast_buffer_t buf,
 
 RAMCAST_ATTR_HOT void Mem_BufferZero(ramcast_buffer_t buf)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return;
 
 	ramcast_mem_zero_fast(buf->data, buf->size);
@@ -176,7 +245,7 @@ RAMCAST_ATTR_HOT void Mem_BufferZero(ramcast_buffer_t buf)
 
 RAMCAST_ATTR_HOT void Mem_BufferFill(ramcast_buffer_t buf, uint8_t val)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return;
 
 	ramcast_mem_set_fast(buf->data, val, buf->size);
@@ -184,8 +253,7 @@ RAMCAST_ATTR_HOT void Mem_BufferFill(ramcast_buffer_t buf, uint8_t val)
 
 RAMCAST_ATTR_HOT int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC ||
-	    new_size == 0))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf) || new_size == 0))
 		return -1;
 
 	if (buf->type == RAMCAST_BUF_DYNAMIC) {
@@ -205,6 +273,11 @@ RAMCAST_ATTR_HOT int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size)
 	if (RAMCAST_UNLIKELY(!buf->island || buf->island->magic != RAMCAST_ISLAND_MAGIC))
 		return -1;
 
+	/* A locked island blocks structural changes, including resize
+	 * (previously only Create/Destroy were blocked). */
+	if (RAMCAST_UNLIKELY(buf->island->locked))
+		return -1;
+
 	if (new_size > buf->capacity) {
 		/* Only allow grow if this is the last buffer (ends at bump pointer) */
 		size_t header_sz = buf_header_size();
@@ -212,10 +285,12 @@ RAMCAST_ATTR_HOT int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size)
 
 		if (buf_end != buf->island->base + buf->island->used)
 			return -1;
-		size_t new_capacity = RAMCAST_ALIGN_32(new_size);
+		if (RAMCAST_UNLIKELY(new_size > (size_t)-1 - buf_canary_space() - 31))
+			return -1;
+		size_t new_capacity = RAMCAST_ALIGN_32(new_size + buf_canary_space());
 		size_t diff = new_capacity - buf->capacity;
 
-		if (buf->island->used + diff > buf->island->size)
+		if (diff > buf->island->size - buf->island->used)
 			return -1;
 
 		buf->island->used += diff;
@@ -230,18 +305,29 @@ RAMCAST_ATTR_HOT int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size)
 
 RAMCAST_ATTR_HOT void Mem_BufferDestroy(ramcast_buffer_t buf)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return;
 
 	if (buf->type == RAMCAST_BUF_STATIC) {
 		RAMCAST_LOCK();
 
-		if (RAMCAST_UNLIKELY(buf->island->locked)) {
+		if (RAMCAST_UNLIKELY(!buf->island ||
+		    buf->island->magic != RAMCAST_ISLAND_MAGIC ||
+		    buf->island->locked)) {
 			RAMCAST_UNLOCK();
 			return;
 		}
 
-		ramcast_debug_canary_verify(buf->data, buf->size);
+		ramcast_debug_canary_verify(buf->data, buf->capacity);
+
+		/* Unlink from the island buffer list. */
+		{
+			ramcast_buffer_t *link = &buf->island->buffer_head;
+			while (*link && *link != buf)
+				link = &(*link)->next;
+			if (*link == buf)
+				*link = buf->next;
+		}
 
 		{
 			/* Pop-last: reclaim space if this buffer ends at bump pointer */
@@ -258,24 +344,14 @@ RAMCAST_ATTR_HOT void Mem_BufferDestroy(ramcast_buffer_t buf)
 		ramcast_debug_fill_dead(buf->data, buf->capacity);
 		ramcast_debug_track_free(buf->data);
 
+		buf->next = NULL;
 		buf->magic = 0;
 
 		RAMCAST_UNLOCK();
 	} else {
-		ramcast_debug_canary_verify(buf->data, buf->size);
-		ramcast_debug_fill_dead(buf->data, buf->capacity);
-		ramcast_debug_track_free(buf->data);
-
-		/* DYNAMIC data lives in the managed heap (island == NULL
-		 * by design). Free it and unlink the header from the
-		 * dynamic list. The header itself lives in the Internal
-		 * Island (bump) and is not reclaimed: fixed ~96B cost
-		 * per CreateDynamic, invalidate via magic. */
-		if (buf->data) {
-			Mem_Free(buf->data);
-			buf->data = NULL;
-		}
-
+		/* Unlink from the dynamic list first so dumps stop seeing it.
+		 * The data canary is owned by the managed allocator and is
+		 * verified by Mem_Free against the block size. */
 		RAMCAST_LOCK();
 		ramcast_buffer_t *link = &dynamic_buffers_head;
 		while (*link) {
@@ -288,7 +364,21 @@ RAMCAST_ATTR_HOT void Mem_BufferDestroy(ramcast_buffer_t buf)
 		buf->next = NULL;
 		RAMCAST_UNLOCK();
 
+		ramcast_debug_fill_dead(buf->data, buf->capacity);
+		ramcast_debug_track_free(buf->data);
+
+		if (buf->data) {
+			Mem_Free(buf->data);
+			buf->data = NULL;
+		}
+
 		buf->magic = 0;
+
+		/* Recycle the header (Internal Island is bump-only). */
+		RAMCAST_LOCK();
+		buf->next = dynamic_free_head;
+		dynamic_free_head = buf;
+		RAMCAST_UNLOCK();
 	}
 }
 
@@ -297,52 +387,26 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferFirst(ramcast_island_t island)
 	RAMCAST_LOCK();
 
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC ||
-	    !island->buffer_mode || island->used == 0)) {
+	    !island->buffer_mode || !island->buffer_head)) {
 		RAMCAST_UNLOCK();
 		return NULL;
 	}
 
-	ramcast_buffer_t buf = (ramcast_buffer_t)island->base;
-
-	if (buf->magic == RAMCAST_BUFFER_MAGIC && buf->epoch == island->epoch) {
-		RAMCAST_UNLOCK();
-		return buf;
-	}
-
+	ramcast_buffer_t buf = island->buffer_head;
 	RAMCAST_UNLOCK();
-	return NULL;
+	return buf_valid(buf) ? buf : NULL;
 }
 
 RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferNext(ramcast_buffer_t buf)
 {
-	if (RAMCAST_UNLIKELY(!buf || buf->magic != RAMCAST_BUFFER_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf_valid(buf) ||
+	    buf->type != RAMCAST_BUF_STATIC))
 		return NULL;
 
 	RAMCAST_LOCK();
-
-	if (buf->island && buf->island->magic == RAMCAST_ISLAND_MAGIC) {
-		size_t header_sz = buf_header_size();
-		uint8_t *ptr = (uint8_t *)buf + header_sz + buf->capacity;
-		uint8_t *end = buf->island->base + buf->island->used;
-
-		while (ptr < end) {
-			ramcast_buffer_t next = (ramcast_buffer_t)ptr;
-
-			if ((uint8_t *)next + header_sz > end)
-				break;
-
-			if (next->magic == RAMCAST_BUFFER_MAGIC &&
-			    next->epoch == buf->island->epoch) {
-				RAMCAST_UNLOCK();
-				return next;
-			}
-
-			ptr += 32;
-		}
-	}
-
+	ramcast_buffer_t next = buf->next;
 	RAMCAST_UNLOCK();
-	return NULL;
+	return buf_valid(next) ? next : NULL;
 }
 
 RAMCAST_ATTR_HOT int Mem_BufferCount(ramcast_island_t island)

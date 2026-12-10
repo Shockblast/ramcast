@@ -69,6 +69,7 @@ struct ramcast_island_s {
 	uint32_t epoch;
 	int      buffer_mode;
 	int      locked;
+	ramcast_buffer_t buffer_head; /* STATIC buffers, creation order */
 	struct ramcast_island_s *fallback;
 	struct ramcast_island_s *next;
 } RAMCAST_ALIGNAS_SIZE(32);
@@ -78,6 +79,7 @@ extern size_t ramcast_pool_total;
 extern uint8_t *ramcast_current_floor;
 extern uint8_t *ramcast_internal_base;
 extern size_t ramcast_internal_used;
+extern size_t ramcast_internal_size; /* carved size (debug tracker sizing) */
 extern struct ramcast_island_s *ramcast_island_head;
 extern struct ramcast_island_s *ramcast_island_tail;
 extern ramcast_block_t *ramcast_fast_head;

@@ -2,10 +2,12 @@
  *
  * API opcional: la app etiqueta sub-rangos de un island (p.ej. dentro de un
  * buffer: "leafs", "faces", "lightmap") para reportes jerárquicos
- * conservativos (used = suma de hijos + resto sin nombre + free).
+ * conservativos (used = marca de agua alta del rango, ver Mem_RegionCommit).
  * Zero-cargo si no se usa.
  *
  * Los nodos se guardan en el Internal Island para no comer memoria de usuario.
+ * Los nodos destruidos se reciclan con una freelist (FIX-05): el Internal
+ * Island es bump-only y nunca recuperaría esos nodos.
  */
 #include <stdio.h>
 #include <string.h>
@@ -13,10 +15,12 @@
 #include <ramcast/internal/types.h>
 
 struct ramcast_region_s *ramcast_region_head = NULL;
+static struct ramcast_region_s *region_free_head = NULL;
 
 void ramcast_region_init(void)
 {
 	ramcast_region_head = NULL;
+	region_free_head = NULL;
 }
 
 ramcast_region_t Mem_RegionCreate(ramcast_island_t island, const char *name,
@@ -29,11 +33,17 @@ ramcast_region_t Mem_RegionCreate(ramcast_island_t island, const char *name,
 	if (ramcast_region_head == NULL)
 		ramcast_region_init();
 
-	r = (struct ramcast_region_s *)ramcast_internal_alloc(
-		sizeof(struct ramcast_region_s), 32);
+	/* Pop a recycled node if one is available. */
+	r = region_free_head;
+	if (r)
+		region_free_head = r->next;
+	if (!r)
+		r = (struct ramcast_region_s *)ramcast_internal_alloc(
+			sizeof(struct ramcast_region_s), 32);
 	if (!r)
 		return NULL;
 
+	memset(r, 0, sizeof(*r));
 	snprintf(r->name, sizeof(r->name), "%s", name);
 	r->base = (uint8_t *)base;
 	r->size = size;
@@ -63,6 +73,11 @@ void Mem_RegionDestroy(ramcast_region_t region)
 	if (r->next)
 		r->next->prev = r->prev;
 	r->magic = 0;
+
+	/* Recycle the node instead of losing it in the bump pool. */
+	r->prev = NULL;
+	r->next = region_free_head;
+	region_free_head = r;
 }
 
 void Mem_RegionClear(ramcast_island_t island)
@@ -82,16 +97,14 @@ ramcast_region_t Mem_RegionCommit(void *ptr, size_t bytes)
 	uint8_t *p = (uint8_t *)ptr;
 	while (r) {
 		if (p >= r->base && p < r->base + r->size) {
-			size_t end = (p + bytes > r->base + r->size)
-				     ? (size_t)(r->base + r->size)
-				     : (size_t)(p + bytes);
-			if ((size_t)p < (size_t)end &&
-			    (size_t)(end) <= (size_t)(r->base + r->size)) {
-				size_t span = (size_t)(end - (size_t)p);
-				if (r->used < (size_t)end - (size_t)r->base)
-					r->used = (size_t)end - (size_t)r->base;
-				(void)span;
-			}
+			/* `used` is a high-water mark: the highest offset
+			 * confirmed committed in this range. Clamp without
+			 * forming p+bytes (which could overflow). */
+			size_t avail = (size_t)((r->base + r->size) - p);
+			size_t span = bytes < avail ? bytes : avail;
+			size_t end_off = (size_t)(p - r->base) + span;
+			if (r->used < end_off)
+				r->used = end_off;
 			return r;
 		}
 		r = r->next;
@@ -136,8 +149,11 @@ ramcast_region_t Mem_RegionNext(ramcast_region_t region)
 	struct ramcast_region_s *r = (struct ramcast_region_s *)region;
 	if (!r)
 		return NULL;
+	/* Filter by island like Mem_RegionFirst: the global list holds
+	 * regions from every island interleaved. */
+	struct ramcast_island_s *isl = r->island;
 	r = r->next;
-	while (r && r->magic != RAMCAST_REGION_MAGIC)
+	while (r && (r->magic != RAMCAST_REGION_MAGIC || r->island != isl))
 		r = r->next;
 	return r;
 }
