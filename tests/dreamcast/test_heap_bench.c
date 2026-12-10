@@ -246,13 +246,15 @@ static void vmu_write_log(void)
 		goto out;
 	}
 	{
-		int dir_entries = vmufs_dir_blocks(&vmu_root) * VMU_BLOCK_SIZE
-			/ (int)sizeof(vmu_dir_t);
-		int fat_entries = vmufs_fat_blocks(&vmu_root) * VMU_BLOCK_SIZE
-			/ (int)sizeof(uint16_t);
-		if (dir_entries > 512 || fat_entries > 4096) {
+		/* vmufs_dir_blocks/vmufs_fat_blocks already return BYTES
+		 * (see vmufs_setup: calloc(1, *dirsize)). A standard
+		 * 128 KB VMU is 6656 dir bytes / 512 fat bytes. */
+		int dir_bytes = vmufs_dir_blocks(&vmu_root);
+		int fat_bytes = vmufs_fat_blocks(&vmu_root);
+		if (dir_bytes > (int)sizeof(vmu_dirbuf) ||
+		    fat_bytes > (int)sizeof(vmu_fatbuf)) {
 			printf("[step] vmu: card too large for buffers "
-			       "(dir %d fat %d)\n", dir_entries, fat_entries);
+			       "(dir %dB fat %dB)\n", dir_bytes, fat_bytes);
 			goto out;
 		}
 	}
