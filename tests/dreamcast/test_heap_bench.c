@@ -84,18 +84,35 @@ static void sd_log_flush(void)
 
 #ifdef PLATFORM_DREAMCAST
 /* Returns 1 if the log is open. Tries, in order: an already-mounted
- * /sd (loader/Dreamshell), then our own mount SCIF -> SCI,
- * partition 0 -> whole device. */
+ * /sd (loader/Dreamshell), then our own mount, partition 0 ->
+ * whole device.
+ *
+ * SINGLE interface only (SCIF by default, BENCH_SD_IF macro):
+ * probing the other interface is not safe. The SCI backend polls
+ * its status registers with no timeout (sci.c: while(!(SCSSR1 &
+ * TDRE))), which hangs forever on hardware where that peripheral
+ * is absent or unemulated (Flycast). The SCIF backend has bounded
+ * waits (500 ms ready timeout). If your card is an SCI-type reader
+ * and the log stays OFF, rebuild with -DBENCH_SD_IF=SD_IF_SCI. */
+#ifndef BENCH_SD_IF
+#define BENCH_SD_IF SD_IF_SCIF
+#endif
 static int sd_log_begin(void)
 {
+	printf("[step] sd: try open (already mounted?)\n");
 	sd_log = fopen(SD_LOG_PATH, "a");
-	if (sd_log)
-		return 1; /* already mounted by the loader */
+	if (sd_log) {
+		printf("[step] sd: already mounted, log open\n");
+		return 1;
+	}
 
-	sd_init_params_t scif = { SD_IF_SCIF, true };
-	sd_init_params_t sci  = { SD_IF_SCI,  true };
-	if (sd_init_ex(&scif) && sd_init_ex(&sci))
+	printf("[step] sd: sd_init...\n");
+	sd_init_params_t params = { BENCH_SD_IF, true };
+	if (sd_init_ex(&params)) {
+		printf("[step] sd: sd_init FAILED (no card/iface)\n");
 		return 0;
+	}
+	printf("[step] sd: sd_init ok, partition...\n");
 
 	if (sd_blockdev_for_partition(0, &sd_dev, &sd_partition_type) &&
 	    sd_blockdev_for_device(&sd_dev)) {
@@ -108,6 +125,7 @@ static int sd_log_begin(void)
 		return 0;
 	}
 
+	printf("[step] sd: fs_fat_mount...\n");
 	if (fs_fat_mount("/sd", &sd_dev, FS_FAT_MOUNT_READWRITE)) {
 		fs_fat_shutdown();
 		sd_shutdown();
@@ -283,14 +301,19 @@ int main(void)
 #endif
 	/* Mount SD + open the log BEFORE Mem_Init reserves the pool:
 	 * afterwards the KOS heap is gone and FAT-layer mallocs fail. */
+	printf("[step] bench start\n");
 	int sd_ok = sd_log_begin();
+	printf("[step] sd done ok=%d\n", sd_ok);
 	if (sd_ok) {
 		/* Warm the stdio buffer now, while heap still exists. */
 		blog("--- heap_bench run --- (write test)\n");
 		sd_log_flush();
 	}
 
+	blog("[step] Mem_Init...\n");
+	sd_log_flush();
 	Mem_Init(&(MemConfig){ .heap_size = HEAP_BYTES });
+	blog("[step] Mem_Init done\n");
 
 #ifdef RAMCAST_NEXT_FIT
 	blog("=== heap bench: NEXT-FIT (roving cursor) ===\n");
