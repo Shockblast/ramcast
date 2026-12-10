@@ -382,13 +382,13 @@ test: $(TARGET_HW) $(TEST_BINS) $(TEST_BIN_ONLY)
 $(TEST_BINS_FLAT): $(BIN_DIR)/dreamcast/%.elf: $(BUILD_DIR)/tests/%.o $(TARGET_HW)
 	$(call print_cmd,LD[TEST],$@)
 	$(Q)mkdir -p $(dir $@)
-	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_HW) $(SH4ZAM_LIB) $(ALL_LIBS)
+	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_HW) $(SH4ZAM_LIB) -lkosfat $(ALL_LIBS)
 
 # Dreamcast-only tests: tests/dreamcast/G.c -> $(BUILD_DIR)/tests/dreamcast/G.o
 $(TEST_BINS_DCONLY): $(BIN_DIR)/dreamcast/%.elf: $(BUILD_DIR)/tests/dreamcast/%.o $(TARGET_HW)
 	$(call print_cmd,LD[TEST],$@)
 	$(Q)mkdir -p $(dir $@)
-	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_HW) $(SH4ZAM_LIB) $(ALL_LIBS)
+	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_HW) $(SH4ZAM_LIB) -lkosfat $(ALL_LIBS)
 
 $(BUILD_DIR)/tests/%.o: tests/%.c
 	$(call print_cmd,CC[TEST],$<)

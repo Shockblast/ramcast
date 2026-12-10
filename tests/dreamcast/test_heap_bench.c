@@ -18,16 +18,25 @@
  *   1. default lib:        test_heap_bench.elf   (first-fit)
  *   2. -DRAMCAST_NEXT_FIT: test_heap_bench_nf.elf (roving cursor)
  *
- * Output is dual: tprintf mirrors every line to serial (dbgio) and
- * to the 640x480 screen. All formatting is integer-only: a float
- * printf after Mem_Init can malloc from the exhausted KOS heap.
+ * Output is triple: every line goes to the 640x480 screen, to serial
+ * (dbgio, via tprintf), AND appended to /sd/heap_bench.log on the
+ * serial-port SD card (KOS dc/sd + libkosfat FAT). The SD log is
+ * the capture of record when no serial console is attached: run
+ * both binaries, then read heap_bench.log off the card. Lines are
+ * flushed after each case, outside the timed loops, so results
+ * survive a hang/crash mid-bench as far as they were completed.
  *
- * Suggested run on hardware (Dreamshell): prefer the .bin builds
- * (exec -b takes over the machine cleanly); .elf works too.
- * START held at the end returns to the verdict hold; reset reboots.
+ * The SD card is mounted and the log opened BEFORE Mem_Init: after
+ * it, the KOS heap is exhausted by the ramcast pool and fopen/malloc
+ * from the FAT layer would fail or abort. All formatting is
+ * integer-only for the same reason (first float printf mallocs).
+ *
+ * Suggested run on hardware: prefer the .bin builds (exec -b takes
+ * over the machine cleanly); .elf works too.
  */
 
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <stdint.h>
 #include <ramcast/ramcast.h>
@@ -35,12 +44,100 @@
 #ifdef PLATFORM_DREAMCAST
 #include "screen.h"
 #define printf tprintf
+#include <dc/sd.h>
+#include <fat/fs_fat.h>
+#include <kos/blockdev.h>
 #endif
 
 #define MAX_BLOCKS 8000
 #define HEAP_BYTES RAMCAST_MB(8)
+#define SD_LOG_PATH "/sd/heap_bench.log"
 
 static void *ptrs[MAX_BLOCKS];
+
+/* ---- SD card log (serial-port SD via KOS dc/sd + libkosfat) ---- */
+static FILE *sd_log = NULL;
+static int sd_mounted_by_us = 0;
+static kos_blockdev_t sd_dev;
+static uint8_t sd_partition_type = 0;
+
+static void blog(const char *fmt, ...)
+{
+	char buf[256];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+
+	printf("%s", buf); /* tprintf: serial + screen on DC */
+
+	if (sd_log) {
+		fprintf(sd_log, "%s", buf);
+	}
+}
+
+static void sd_log_flush(void)
+{
+	if (sd_log)
+		fflush(sd_log);
+}
+
+#ifdef PLATFORM_DREAMCAST
+/* Returns 1 if the log is open. Tries, in order: an already-mounted
+ * /sd (loader/Dreamshell), then our own mount SCIF -> SCI,
+ * partition 0 -> whole device. */
+static int sd_log_begin(void)
+{
+	sd_log = fopen(SD_LOG_PATH, "a");
+	if (sd_log)
+		return 1; /* already mounted by the loader */
+
+	sd_init_params_t scif = { SD_IF_SCIF, true };
+	sd_init_params_t sci  = { SD_IF_SCI,  true };
+	if (sd_init_ex(&scif) && sd_init_ex(&sci))
+		return 0;
+
+	if (sd_blockdev_for_partition(0, &sd_dev, &sd_partition_type) &&
+	    sd_blockdev_for_device(&sd_dev)) {
+		sd_shutdown();
+		return 0;
+	}
+
+	if (fs_fat_init()) {
+		sd_shutdown();
+		return 0;
+	}
+
+	if (fs_fat_mount("/sd", &sd_dev, FS_FAT_MOUNT_READWRITE)) {
+		fs_fat_shutdown();
+		sd_shutdown();
+		/* Maybe the loader mounted it after all / race: retry. */
+		sd_log = fopen(SD_LOG_PATH, "a");
+		return sd_log != NULL;
+	}
+	sd_mounted_by_us = 1;
+
+	sd_log = fopen(SD_LOG_PATH, "a");
+	return sd_log != NULL;
+}
+
+static void sd_log_end(void)
+{
+	if (sd_log) {
+		fclose(sd_log);
+		sd_log = NULL;
+	}
+	if (sd_mounted_by_us) {
+		fs_fat_unmount("/sd");
+		fs_fat_shutdown();
+		sd_shutdown();
+		sd_mounted_by_us = 0;
+	}
+}
+#else
+static int sd_log_begin(void) { return 0; }
+static void sd_log_end(void) { }
+#endif
 
 static uint64_t bench_now(void)
 {
@@ -50,9 +147,10 @@ static uint64_t bench_now(void)
 static void report(const char *tag, size_t size, int blocks,
 		   int iter, uint64_t ns)
 {
-	printf("%s size=%uB n=%d iter=%d %llu ns/op\n", tag,
-	       (unsigned int)size, blocks, iter,
-	       (unsigned long long)(iter ? ns / (uint64_t)iter : 0));
+	blog("%s size=%uB n=%d iter=%d %llu ns/op\n", tag,
+	     (unsigned int)size, blocks, iter,
+	     (unsigned long long)(iter ? ns / (uint64_t)iter : 0));
+	sd_log_flush();
 }
 
 static int fill(size_t size, int blocks)
@@ -75,8 +173,9 @@ static void drain(int blocks)
 static void run_size_case(size_t size, int blocks)
 {
 	if (!fill(size, blocks)) {
-		printf("SKIP size=%uB n=%d (fill OOM)\n",
-		       (unsigned int)size, blocks);
+		blog("SKIP size=%uB n=%d (fill OOM)\n",
+		     (unsigned int)size, blocks);
+		sd_log_flush();
 		drain(blocks);
 		return;
 	}
@@ -84,7 +183,6 @@ static void run_size_case(size_t size, int blocks)
 	/* A: hole at head */
 	{
 		const int iter = 20000;
-		void *save = ptrs[0];
 		uint64_t t0 = bench_now();
 		for (int i = 0; i < iter; i++) {
 			Mem_Free(ptrs[0]);
@@ -92,7 +190,6 @@ static void run_size_case(size_t size, int blocks)
 			if (!ptrs[0]) break;
 		}
 		report("A head ", size, blocks, iter, bench_now() - t0);
-		if (!ptrs[0]) ptrs[0] = save;
 	}
 
 	/* B: hole at end. Fewer iterations when the list is long: the
@@ -149,7 +246,8 @@ static void run_mixed_case(void)
 		((volatile uint8_t *)ptrs[i])[0] = 0x5A;
 	}
 	if (!ok) {
-		printf("SKIP mixed (fill OOM)\n");
+		blog("SKIP mixed (fill OOM)\n");
+		sd_log_flush();
 		drain(blocks);
 		return;
 	}
@@ -171,8 +269,9 @@ static void run_mixed_case(void)
 		if (!ptrs[idx]) break;
 	}
 	uint64_t ns = bench_now() - t0;
-	printf("D mixed n=%d iter=%d %llu ns/op\n", blocks, iter,
-	       (unsigned long long)(ns / (uint64_t)iter));
+	blog("D mixed n=%d iter=%d %llu ns/op\n", blocks, iter,
+	     (unsigned long long)(ns / (uint64_t)iter));
+	sd_log_flush();
 
 	drain(blocks);
 }
@@ -182,16 +281,27 @@ int main(void)
 #ifdef PLATFORM_DREAMCAST
 	screen_init();
 #endif
+	/* Mount SD + open the log BEFORE Mem_Init reserves the pool:
+	 * afterwards the KOS heap is gone and FAT-layer mallocs fail. */
+	int sd_ok = sd_log_begin();
+	if (sd_ok) {
+		/* Warm the stdio buffer now, while heap still exists. */
+		blog("--- heap_bench run --- (write test)\n");
+		sd_log_flush();
+	}
+
 	Mem_Init(&(MemConfig){ .heap_size = HEAP_BYTES });
 
 #ifdef RAMCAST_NEXT_FIT
-	printf("=== heap bench: NEXT-FIT (roving cursor) ===\n");
+	blog("=== heap bench: NEXT-FIT (roving cursor) ===\n");
 #else
-	printf("=== heap bench: FIRST-FIT (from head) ===\n");
+	blog("=== heap bench: FIRST-FIT (from head) ===\n");
 #endif
-	printf("heap=%uKB pool=%uKB (integer ns/op, alloc+free)\n",
-	       (unsigned int)(HEAP_BYTES / 1024),
-	       (unsigned int)(Mem_GetTotalRAM() / 1024));
+	blog("heap=%uKB pool=%uKB (integer ns/op, alloc+free)\n",
+	     (unsigned int)(HEAP_BYTES / 1024),
+	     (unsigned int)(Mem_GetTotalRAM() / 1024));
+	blog("SD log: %s\n", sd_ok ? SD_LOG_PATH : "OFF (screen only)");
+	sd_log_flush();
 
 	/* Size sweep: block count (scan length) and stride both vary.
 	 * Live bytes stay below the 8 MB heap for every case. */
@@ -203,7 +313,13 @@ int main(void)
 	run_mixed_case();
 
 	Mem_Check("heap_bench end");
-	printf("heap integrity OK\n");
+	blog("heap integrity OK\n");
+	blog("=== heap bench end ===\n");
+	sd_log_flush();
+
+	/* Close/unmount before the verdict hold: after this the
+	 * machine may be reset at any point without losing the log. */
+	sd_log_end();
 
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_heap_bench");
