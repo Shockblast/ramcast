@@ -39,6 +39,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <stdint.h>
+#include <unistd.h>
 #include <ramcast/ramcast.h>
 
 #ifdef PLATFORM_DREAMCAST
@@ -78,8 +79,27 @@ static void blog(const char *fmt, ...)
 
 static void sd_log_flush(void)
 {
-	if (sd_log)
+	if (sd_log) {
+		/* stdio is unbuffered and fflush covers the VFS layer;
+		 * when we mounted the card ourselves, fs_fat_sync also
+		 * forces the FAT sector cache to the media, so a reset
+		 * after this point cannot lose completed cases. (KOS
+		 * has no fsync(); for a loader-mounted /sd the driver's
+		 * close path is the flush point.) */
 		fflush(sd_log);
+#ifdef PLATFORM_DREAMCAST
+		if (sd_mounted_by_us)
+			fs_fat_sync("/sd");
+#endif
+	}
+}
+
+static FILE *sd_open_log(void)
+{
+	FILE *f = fopen(SD_LOG_PATH, "a");
+	if (f)
+		setvbuf(f, NULL, _IONBF, 0); /* unbuffered: every write hits the driver */
+	return f;
 }
 
 #ifdef PLATFORM_DREAMCAST
@@ -100,13 +120,14 @@ static void sd_log_flush(void)
 static int sd_log_begin(void)
 {
 	printf("[step] sd: try open (already mounted?)\n");
-	sd_log = fopen(SD_LOG_PATH, "a");
+	sd_log = sd_open_log();
 	if (sd_log) {
 		printf("[step] sd: already mounted, log open\n");
 		return 1;
 	}
 
-	printf("[step] sd: sd_init...\n");
+	printf("[step] sd: sd_init iface=%s...\n",
+	       BENCH_SD_IF == SD_IF_SCIF ? "SCIF" : "SCI");
 	sd_init_params_t params = { BENCH_SD_IF, true };
 	if (sd_init_ex(&params)) {
 		printf("[step] sd: sd_init FAILED (no card/iface)\n");
@@ -130,12 +151,12 @@ static int sd_log_begin(void)
 		fs_fat_shutdown();
 		sd_shutdown();
 		/* Maybe the loader mounted it after all / race: retry. */
-		sd_log = fopen(SD_LOG_PATH, "a");
+		sd_log = sd_open_log();
 		return sd_log != NULL;
 	}
 	sd_mounted_by_us = 1;
 
-	sd_log = fopen(SD_LOG_PATH, "a");
+	sd_log = sd_open_log();
 	return sd_log != NULL;
 }
 
@@ -343,6 +364,8 @@ int main(void)
 	/* Close/unmount before the verdict hold: after this the
 	 * machine may be reset at any point without losing the log. */
 	sd_log_end();
+	printf("log %s on SD (%s)\n", sd_ok ? "saved" : "OFF",
+	       sd_ok ? SD_LOG_PATH : "screen only");
 
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_heap_bench");
