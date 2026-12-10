@@ -98,6 +98,11 @@ static int tscr_row = 0;
 /* Forward: screen_init reports through the dual channel. */
 static void tprintf(const char *fmt, ...);
 
+#define TSCR_USABLE_ROWS (TSCR_ROWS - TSCR_TOP_ROWS - TSCR_BOT_ROWS)
+static char scr_lines[TSCR_USABLE_ROWS][TSCR_COLS + 1];
+static uint32_t scr_colors[TSCR_USABLE_ROWS];
+static int scr_count = 0;
+
 /* Init video + clear screen. Call before Mem_Init so the RAM audit sees
  * the real post-video baseline. */
 static void screen_init(void)
@@ -108,6 +113,7 @@ static void screen_init(void)
 #endif
 	memset((void *)vram_s, 0, (size_t)TSCR_W * TSCR_H * 2);
 	tscr_row = TSCR_TOP_ROWS;
+	scr_count = 0;
 	/* Report the real mode: if Dreamshell/emulator hands us anything
 	 * other than 640x480 RGB565, our hardcoded geometry is wrong and
 	 * stale (blue) pixels will peek through on scroll. */
@@ -120,16 +126,28 @@ static void screen_init(void)
 
 /* Scroll the usable window [TOP, ROWS-BOT) up by one glyph row, keeping
  * the top margin rows and bottom margin rows untouched forever. */
-static void screen_scroll(void)
+/* Scrolling is done on a RAM line buffer, never by memmoving VRAM:
+ * block-copying the scanout framebuffer tears/corrupts rows on CRT
+ * (vertical stripes, colour loss in glyphs). Lines shift in RAM
+ * and the window is redrawn (one transient frame per overflow). */
+static void screen_draw_row(int idx)
 {
-	uint16_t *v = (uint16_t *)vram_s;
-	size_t usable = (size_t)(TSCR_ROWS - TSCR_TOP_ROWS - TSCR_BOT_ROWS);
-	size_t rows_to_move = usable - 1;
-	memmove(v + (size_t)TSCR_TOP_ROWS * TSCR_GH * TSCR_W,
-		v + (size_t)(TSCR_TOP_ROWS + 1) * TSCR_GH * TSCR_W,
-		rows_to_move * TSCR_GH * TSCR_W * 2);
-	memset(v + (size_t)(TSCR_TOP_ROWS + rows_to_move) * TSCR_GH * TSCR_W, 0,
-	       (size_t)TSCR_GH * TSCR_W * 2);
+	int y = (TSCR_TOP_ROWS + idx) * TSCR_GH;
+#if TSCR_MINIFONT
+	/* Double-strike horizontally (+1px): thickens the 8x16
+	 * minifont strokes, nearly illegible interlaced on CRT. */
+	minifont_set_color((uint8_t)(((scr_colors[idx] >> 11) & 0x1f) * 255 / 31),
+			   (uint8_t)(((scr_colors[idx] >> 5) & 0x3f) * 255 / 63),
+			   (uint8_t)((scr_colors[idx] & 0x1f) * 255 / 31));
+	minifont_draw_str((uint16_t *)vram_s + (size_t)y * TSCR_W,
+			  TSCR_W, scr_lines[idx]);
+	minifont_draw_str((uint16_t *)vram_s + (size_t)y * TSCR_W + 1,
+			  TSCR_W, scr_lines[idx]);
+#else
+	bfont_draw_str_ex((uint16_t *)vram_s + (size_t)y * TSCR_W,
+			  TSCR_W, scr_colors[idx], TSCR_BLACK, 16, false,
+			  scr_lines[idx]);
+#endif
 }
 
 /* Draw one (already stripped) line. */
@@ -154,29 +172,29 @@ static void screen_line(const char *s, uint32_t color)
 	}
 	clean[n] = '\0';
 
-	if (tscr_row >= TSCR_ROWS - TSCR_BOT_ROWS) {
-		/* Sync the move to vblank. The uncached VRAM memmove below
-		 * takes ~2-4 frames on real HW; without sync the beam scans a
-		 * half-moved framebuffer (tearing), smearing colored glyphs
-		 * into full-width streaks that stay put while output flows.
-		 * Starting the move in blank pins residual tearing to the top
-		 * edge (inside the overscan crop). No-op cost on emulator. */
+	if (scr_count < TSCR_USABLE_ROWS) {
+		strcpy(scr_lines[scr_count], clean);
+		scr_colors[scr_count] = color;
+		screen_draw_row(scr_count);
+		scr_count++;
+		tscr_row = TSCR_TOP_ROWS + scr_count;
+	} else {
+		/* Shift lines in RAM (never memmove VRAM: that tears on
+		 * CRT scanout), clear the window and redraw it. One
+		 * transient frame per overflow line is acceptable. */
+		memmove(scr_lines[0], scr_lines[1],
+		        sizeof(scr_lines) - sizeof(scr_lines[0]));
+		memmove(&scr_colors[0], &scr_colors[1],
+		        sizeof(scr_colors) - sizeof(scr_colors[0]));
+		strcpy(scr_lines[TSCR_USABLE_ROWS - 1], clean);
+		scr_colors[TSCR_USABLE_ROWS - 1] = color;
 		vid_waitvbl();
-		screen_scroll();
-		tscr_row = TSCR_ROWS - TSCR_BOT_ROWS - 1;
+		memset((uint16_t *)vram_s + (size_t)TSCR_TOP_ROWS * TSCR_GH * TSCR_W, 0,
+		       (size_t)TSCR_USABLE_ROWS * TSCR_GH * TSCR_W * 2);
+		for (int i = 0; i < TSCR_USABLE_ROWS; i++)
+			screen_draw_row(i);
+		tscr_row = TSCR_TOP_ROWS + TSCR_USABLE_ROWS;
 	}
-#if TSCR_MINIFONT
-	/* Minifont takes one global RGB888 color: expand RGB565. */
-	minifont_set_color((uint8_t)(((color >> 11) & 0x1f) * 255 / 31),
-			   (uint8_t)(((color >> 5) & 0x3f) * 255 / 63),
-			   (uint8_t)((color & 0x1f) * 255 / 31));
-	minifont_draw_str((uint16_t *)vram_s + (size_t)tscr_row * TSCR_GH * TSCR_W,
-			  TSCR_W, clean);
-#else
-	bfont_draw_str_ex((uint16_t *)vram_s + (size_t)tscr_row * TSCR_GH * TSCR_W,
-			  TSCR_W, color, TSCR_BLACK, 16, false, clean);
-#endif
-	tscr_row++;
 }
 
 /* Pick a color from the test's own ANSI markers (else white). */
@@ -240,26 +258,41 @@ static void screen_clear(void)
 {
 	memset((void *)vram_s, 0, (size_t)TSCR_W * TSCR_H * 2);
 	tscr_row = TSCR_TOP_ROWS;
+	scr_count = 0;
 }
 
-/* Reboot combo (A+B+X+Y+START). MUST be checked before testing
- * CONT_START alone: the combo includes START, so a START test first
- * always wins and the reboot could never trigger.
+/* Reboot exits. MUST be checked before testing CONT_START alone:
+ * every combo here includes START, so a START test first always
+ * wins and the reboot could never trigger.
  *
- * The counter decays instead of resetting: holding all five face
- * buttons simultaneously on a stock Dreamcast pad is physically
- * intermittent (fingers slip), so requiring 30 *consecutive* full
- * frames rarely fires on hardware even though the logic is right.
- * ~20 combo frames accumulated with slow decay triggers reboot. */
-static void screen_check_reboot(cont_state_t *st, int *hold)
+ * Three ways out, because holding A+B+X+Y+START simultaneously on
+ * a stock pad is physically intermittent (fingers slip; requiring
+ * consecutive full frames rarely fires on hardware):
+ *   1. A+B+X+Y+START  — counter decays instead of resetting,
+ *      ~20 accumulated combo frames trigger.
+ *   2. L+R+START      — both triggers fully pulled + START
+ *      (much easier to hold: index fingers + thumb).
+ *   3. START held alone for ~3 s (180 frames) — deliberate
+ *      long-press, distinct from a tap.
+ * Any of them call arch_reboot() (BIOS reset at 0xA0000000; with a
+ * bootable loader disc/SD autoboot this returns to its menu). */
+static void screen_check_reboot(cont_state_t *st, int *hold, int *start_hold)
 {
 	if (!st)
 		return;
-	if ((st->buttons & CONT_RESET_BUTTONS) == CONT_RESET_BUTTONS) {
+	int combo = ((st->buttons & CONT_RESET_BUTTONS) == CONT_RESET_BUTTONS) ||
+		    ((st->buttons & CONT_START) && st->ltrig > 200 && st->rtrig > 200);
+	if (combo) {
 		if (++(*hold) > 20)
 			arch_reboot();
 	} else if (*hold > 0) {
 		(*hold)--;
+	}
+	if (st->buttons & CONT_START) {
+		if (++(*start_hold) > 180)
+			arch_reboot();
+	} else {
+		*start_hold = 0;
 	}
 }
 
@@ -268,6 +301,7 @@ static void screen_pause(const char *what)
 #if TSCR_PAGED
 	int frames = 0;
 	int reset_hold = 0;
+	int start_hold = 0;
 
 	tprintf("-- %s: START=cont --\n", what);
 	for (;;) {
@@ -275,7 +309,7 @@ static void screen_pause(const char *what)
 		if (dev) {
 			cont_state_t *st =
 				(cont_state_t *)maple_dev_status(dev);
-			screen_check_reboot(st, &reset_hold);
+			screen_check_reboot(st, &reset_hold, &start_hold);
 			if (st && (st->buttons & CONT_START))
 				break;
 		}
@@ -289,7 +323,7 @@ static void screen_pause(const char *what)
 		if (dev) {
 			cont_state_t *st =
 				(cont_state_t *)maple_dev_status(dev);
-			screen_check_reboot(st, &reset_hold);
+			screen_check_reboot(st, &reset_hold, &start_hold);
 			if (!st || !(st->buttons & CONT_START))
 				break;
 		} else {
@@ -323,15 +357,16 @@ static void screen_verdict(int pass, const char *what)
 static void screen_halt(void)
 {
 	int reset_hold = 0;
+	int start_hold = 0;
 
-	tprintf("-- START = fin / A+B+X+Y+START = menu --");
+	tprintf("-- START=fin / L+R+START o A+B+X+Y+START = menu --");
 	for (;;) {
 		maple_device_t *dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
 		if (dev) {
 			cont_state_t *st =
 				(cont_state_t *)maple_dev_status(dev);
 			/* Combo BEFORE lone START (see screen_check_reboot). */
-			screen_check_reboot(st, &reset_hold);
+			screen_check_reboot(st, &reset_hold, &start_hold);
 			if (st && (st->buttons & CONT_START))
 				break;
 		}
@@ -343,7 +378,7 @@ static void screen_halt(void)
 		if (dev) {
 			cont_state_t *st =
 				(cont_state_t *)maple_dev_status(dev);
-			screen_check_reboot(st, &reset_hold);
+			screen_check_reboot(st, &reset_hold, &start_hold);
 		}
 		vid_waitvbl();
 	}
