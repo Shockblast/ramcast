@@ -19,12 +19,15 @@
  *   2. -DRAMCAST_NEXT_FIT: test_heap_bench_nf.elf (roving cursor)
  *
  * Output is triple: every line goes to the 640x480 screen, to serial
- * (dbgio, via tprintf), AND appended to /sd/heap_bench.log on the
- * serial-port SD card (KOS dc/sd + libkosfat FAT). The SD log is
- * the capture of record when no serial console is attached: run
- * both binaries, then read heap_bench.log off the card. Lines are
- * flushed after each case, outside the timed loops, so results
- * survive a hang/crash mid-bench as far as they were completed.
+ * (dbgio, via tprintf), AND to persistent storage so results can be
+ * retrieved without a serial capture:
+ *   - SD card (serial port, KOS dc/sd + libkosfat FAT): each binary
+ *     appends to its OWN file, /sd/heap_ff.log or /sd/heap_nf.log.
+ *   - VMU in slot A1: the accumulated log buffer is written at the
+ *     end as BENCHFF/BENCHNF (raw text, hdroff=0) via the low-level
+ *     vmufs API with static buffers — see vmu_write_log().
+ * Lines are flushed after each case, outside the timed loops, so
+ * completed results survive a hang/crash mid-bench.
  *
  * The SD card is mounted and the log opened BEFORE Mem_Init: after
  * it, the KOS heap is exhausted by the ramcast pool and fopen/malloc
@@ -49,11 +52,20 @@
 #include <dc/sd.h>
 #include <fat/fs_fat.h>
 #include <kos/blockdev.h>
+#include <dc/vmufs.h>
 #endif
 
 #define MAX_BLOCKS 8000
 #define HEAP_BYTES RAMCAST_MB(8)
-#define SD_LOG_PATH "/sd/heap_bench.log"
+/* Per-strategy destinations: each binary writes its OWN files so
+ * runs never overwrite or interleave each other's results. */
+#ifdef RAMCAST_NEXT_FIT
+#define SD_LOG_PATH "/sd/heap_nf.log"
+#define VMU_NAME    "BENCHNF"
+#else
+#define SD_LOG_PATH "/sd/heap_ff.log"
+#define VMU_NAME    "BENCHFF"
+#endif
 
 static void *ptrs[MAX_BLOCKS];
 
@@ -62,6 +74,11 @@ static FILE *sd_log = NULL;
 static int sd_mounted_by_us = 0;
 static kos_blockdev_t sd_dev;
 static uint8_t sd_partition_type = 0;
+
+/* Accumulated log for the VMU copy at the end. Static (BSS): no
+ * allocation after Mem_Init reserves the pool (see VMU note). */
+static char vmu_log[8192];
+static size_t vmu_log_len = 0;
 
 static void blog(const char *fmt, ...)
 {
@@ -75,6 +92,13 @@ static void blog(const char *fmt, ...)
 
 	if (sd_log) {
 		fprintf(sd_log, "%s", buf);
+	}
+
+	size_t blen = strlen(buf);
+	if (vmu_log_len + blen < sizeof(vmu_log)) {
+		memcpy(vmu_log + vmu_log_len, buf, blen);
+		vmu_log_len += blen;
+		vmu_log[vmu_log_len] = '\0';
 	}
 }
 
@@ -187,9 +211,111 @@ static void sd_log_end(void)
 		sd_mounted_by_us = 0;
 	}
 }
+/* ---- VMU copy ------
+ * Written at the end from the accumulated static log buffer using
+ * the low-level vmufs API with static root/dir/FAT buffers: the
+ * high-level vmufs_write() mallocs its dir/FAT buffers, and after
+ * Mem_Init the KOS heap is exhausted by the ramcast pool, so those
+ * mallocs would fail. Static buffers make the whole path
+ * allocation-free. File has hdroff=0 (raw text from block 0).
+ * Buffer caps cover VMUs up to ~1 MB (2048 blocks / 512 entries);
+ * larger cards report an error on screen instead of overflowing. */
+static vmu_root_t vmu_root;
+static vmu_dir_t vmu_dirbuf[512];
+static uint16_t vmu_fatbuf[4096];
+
+static void vmu_write_log(void)
+{
+	maple_device_t *dev = maple_enum_type(0, MAPLE_FUNC_MEMCARD);
+	if (!dev) {
+		printf("[step] vmu: no memcard found\n");
+		return;
+	}
+	if (!vmu_log_len) {
+		printf("[step] vmu: nothing to write\n");
+		return;
+	}
+
+	int needed = (int)((vmu_log_len + VMU_BLOCK_SIZE - 1) / VMU_BLOCK_SIZE);
+	int rc = -1;
+
+	vmufs_mutex_lock();
+
+	if (vmufs_root_read(dev, &vmu_root) < 0) {
+		printf("[step] vmu: root_read FAILED\n");
+		goto out;
+	}
+	{
+		int dir_entries = vmufs_dir_blocks(&vmu_root) * VMU_BLOCK_SIZE
+			/ (int)sizeof(vmu_dir_t);
+		int fat_entries = vmufs_fat_blocks(&vmu_root) * VMU_BLOCK_SIZE
+			/ (int)sizeof(uint16_t);
+		if (dir_entries > 512 || fat_entries > 4096) {
+			printf("[step] vmu: card too large for buffers "
+			       "(dir %d fat %d)\n", dir_entries, fat_entries);
+			goto out;
+		}
+	}
+	if (vmufs_dir_read(dev, &vmu_root, vmu_dirbuf) < 0 ||
+	    vmufs_fat_read(dev, &vmu_root, vmu_fatbuf) < 0) {
+		printf("[step] vmu: dir/fat read FAILED\n");
+		goto out;
+	}
+
+	{
+		int idx = vmufs_dir_find(&vmu_root, vmu_dirbuf, VMU_NAME);
+		int avail = vmufs_fat_free(&vmu_root, vmu_fatbuf);
+		if (idx >= 0)
+			avail += vmu_dirbuf[idx].filesize;
+		if (avail < needed) {
+			printf("[step] vmu: ENOSPC need %d blocks, have %d\n",
+			       needed, avail);
+			goto out;
+		}
+		if (idx >= 0 &&
+		    vmufs_file_delete(&vmu_root, vmu_fatbuf, vmu_dirbuf, VMU_NAME) < 0) {
+			printf("[step] vmu: delete old FAILED\n");
+			goto out;
+		}
+	}
+
+	{
+		vmu_dir_t nd;
+		memset(&nd, 0, sizeof(nd));
+		nd.filetype = VMU_FILE_DATA;
+		nd.copyprotect = VMU_FILE_COPYABLE;
+		strncpy(nd.filename, VMU_NAME, VMU_FILENAME_SIZE);
+		vmufs_dir_fill_time(&nd);
+		nd.filesize = (uint16_t)needed;
+		nd.hdroff = 0; /* raw text from block 0, no VMS header */
+		nd.dirty = 1;
+
+		if (vmufs_file_write(dev, &vmu_root, vmu_fatbuf, vmu_dirbuf,
+				     &nd, vmu_log, needed) < 0) {
+			printf("[step] vmu: file_write FAILED\n");
+			goto out;
+		}
+	}
+	if (vmufs_fat_write(dev, &vmu_root, vmu_fatbuf) < 0) {
+		printf("[step] vmu: fat_write FAILED\n");
+		goto out;
+	}
+	if (vmufs_dir_write(dev, &vmu_root, vmu_dirbuf) < 0) {
+		printf("[step] vmu: dir_write FAILED\n");
+		goto out;
+	}
+	rc = 0;
+
+out:
+	vmufs_mutex_unlock();
+	printf("[step] vmu: %s -> %s (%u bytes)\n",
+	       rc == 0 ? "wrote" : "FAILED", VMU_NAME,
+	       (unsigned int)vmu_log_len);
+}
 #else
 static int sd_log_begin(void) { return 0; }
 static void sd_log_end(void) { }
+static void vmu_write_log(void) { }
 #endif
 
 static uint64_t bench_now(void)
@@ -382,6 +508,7 @@ int main(void)
 	sd_log_end();
 	printf("log %s on SD (%s)\n", sd_ok ? "saved" : "OFF",
 	       sd_ok ? SD_LOG_PATH : "screen only");
+	vmu_write_log();
 
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_heap_bench");
