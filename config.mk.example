@@ -14,6 +14,9 @@ INC_DIR   := include
 # LIB_DIR := mylib
 
 # Dreamcast-only features
+# Links -lsh4zam from the KOS sysroot ($(KOS_SYSROOT)/lib, installed by
+# kos-ports: 'make -C $(KOS_PORTS) sh4zam'). Consumers of libramcast_dc.a
+# must link -lsh4zam as well. Set to 'no' to drop the SH4ZAM dependency.
 USE_SH4ZAM := yes
 
 # Memory logging (lighter library if 'no')

@@ -83,11 +83,11 @@ Commands:
   example          Build DC example (bin/dreamcast/demo.elf)
   all              Build DC library + tests + example, then PC lib
   install          Build all and install (DC + Linux) in container
-  install-dreamcast  Build and install Dreamcast library in KOS addons
+  install-dreamcast  Build and install Dreamcast library in KOS sysroot
   install-linux      Install Linux 64-bit library system-wide (/usr/local)
   install-linux32    Install Linux 32-bit library system-wide (/usr/local)
   uninstall        Remove all installed files (DC + Linux)
-  uninstall-dreamcast  Remove Dreamcast library from KOS addons
+  uninstall-dreamcast  Remove Dreamcast library from KOS sysroot
   uninstall-linux      Remove Linux 64-bit library from /usr/local
   uninstall-linux32    Remove Linux 32-bit library from /usr/local
   run [file.elf]   Run ELF in Flycast emulator
@@ -212,7 +212,7 @@ task_install() {
 
 task_install_dreamcast() {
 	ensure_dc_env
-	print_header "Installing Dreamcast library in KOS addons..."
+	print_header "Installing Dreamcast library in KOS sysroot..."
 	# Build both libs first so base + debug always ship as a pair
 	# (same flags, e.g. --internal-kb), then install.
 	run_make debug_dc install_dreamcast
@@ -245,7 +245,7 @@ task_uninstall() {
 
 task_uninstall_dreamcast() {
 	ensure_dc_env
-	print_header "Uninstalling Dreamcast library from KOS addons..."
+	print_header "Uninstalling Dreamcast library from KOS sysroot..."
 	run_make uninstall_dreamcast
 	print_header "Dreamcast uninstall complete!"
 }

@@ -118,8 +118,14 @@ endif
 
 ifeq ($(USE_SH4ZAM),no)
   SH4ZAM_FLAG :=
+  SH4ZAM_LIB :=
 else
   SH4ZAM_FLAG := -DWITH_SH4ZAM
+  # Link the kos-ports build from the KOS sysroot. kos-cc's KOS_LDFLAGS
+  # already carries -L$(KOS_SYSROOT)/lib, so no -I/-L pointing at SH4ZAM
+  # is needed (per upstream guidance); consumers of libramcast_dc.a must
+  # also link -lsh4zam.
+  SH4ZAM_LIB := -lsh4zam
 endif
 
 # Memory logging flag (default: no, for lighter library)
@@ -152,20 +158,16 @@ PC_LDFLAGS  := -pthread -L$(LIB_DIR) -lramcast_pc
 PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(INTERNAL_FLAG) $(OPT_CFLAGS) -Wall -m32
 PC32_LDFLAGS  := -m32 -pthread -L$(LIB_DIR) -lramcast_pc32
 
-# SH4ZAM assembly object (HW only)
-SH4ZAM_ASM_SRC := $(KOS_PORTS)/sh4zam/dist/sh4zam-/source/sh4/shz_mem_sh4.s
-ifeq ($(USE_SH4ZAM),no)
-  SH4ZAM_ASM_OBJ :=
-else
-  SH4ZAM_ASM_OBJ := $(BUILD_HW)/shz_mem_sh4.o
-endif
+# SH4ZAM is linked, not embedded: libsh4zam.a (kos-ports, installed into
+# $(KOS_SYSROOT)/lib) already contains shz_mem_sh4.s.obj, the only SH4ZAM
+# assembly ramcast needs. The pre-sysroot kos-ports layout
+# ($(KOS_PORTS)/sh4zam/dist/...) no longer exists.
 
 # Objects
 # HW build: common + DC platform + ASM
 OBJS_HW    := $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS_COMMON)) \
               $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS_PLATFORM_DC)) \
-              $(addprefix $(BUILD_HW)/,$(LIB_ASM_OBJS)) \
-              $(SH4ZAM_ASM_OBJ)
+              $(addprefix $(BUILD_HW)/,$(LIB_ASM_OBJS))
 # PC builds: common + Linux platform
 OBJS_PC    := $(addprefix $(BUILD_PC)/,$(LIB_C_OBJS_COMMON)) $(addprefix $(BUILD_PC)/,$(LIB_C_OBJS_PLATFORM_LINUX))
 OBJS_PC32  := $(addprefix $(BUILD_PC32)/,$(LIB_C_OBJS_COMMON)) $(addprefix $(BUILD_PC32)/,$(LIB_C_OBJS_PLATFORM_LINUX))
@@ -225,12 +227,6 @@ $(BUILD_HW)/%.o: %.S
 	$(call print_cmd,AS[HW],$<)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(KOS_CC) -c $(HW_CFLAGS) -x assembler-with-cpp -MMD -MP -o $@ $<
-
-# SH4ZAM assembly (plain .s, no CPP)
-$(SH4ZAM_ASM_OBJ): $(SH4ZAM_ASM_SRC)
-	$(call print_cmd,AS[HW],$<)
-	$(Q)mkdir -p $(dir $@)
-	$(Q)$(KOS_CC) -c $(HW_CFLAGS) -o $@ $<
 
 $(TARGET_HW): $(OBJS_HW)
 	$(call print_cmd,AR[HW],$@)
@@ -385,13 +381,13 @@ test: $(TARGET_HW) $(TEST_BINS) $(TEST_BIN_ONLY)
 $(TEST_BINS_FLAT): $(BIN_DIR)/dreamcast/%.elf: $(BUILD_DIR)/tests/%.o $(TARGET_HW)
 	$(call print_cmd,LD[TEST],$@)
 	$(Q)mkdir -p $(dir $@)
-	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_HW) $(ALL_LIBS)
+	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_HW) $(SH4ZAM_LIB) $(ALL_LIBS)
 
 # Dreamcast-only tests: tests/dreamcast/G.c -> $(BUILD_DIR)/tests/dreamcast/G.o
 $(TEST_BINS_DCONLY): $(BIN_DIR)/dreamcast/%.elf: $(BUILD_DIR)/tests/dreamcast/%.o $(TARGET_HW)
 	$(call print_cmd,LD[TEST],$@)
 	$(Q)mkdir -p $(dir $@)
-	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_HW) $(ALL_LIBS)
+	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $< $(TARGET_HW) $(SH4ZAM_LIB) $(ALL_LIBS)
 
 $(BUILD_DIR)/tests/%.o: tests/%.c
 	$(call print_cmd,CC[TEST],$<)
@@ -403,7 +399,7 @@ example: $(TARGET_EXAMPLE) $(DEMO_BIN)
 $(TARGET_EXAMPLE): $(TARGET_HW) $(BUILD_DIR)/examples/demo.o
 	$(call print_cmd,LD[EX],$@)
 	$(Q)mkdir -p $(dir $@)
-	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $(BUILD_DIR)/examples/demo.o $(TARGET_HW) $(ALL_LIBS)
+	$(Q)$(KOS_CC) $(ALL_LDFLAGS) -o $@ $(BUILD_DIR)/examples/demo.o $(TARGET_HW) $(SH4ZAM_LIB) $(ALL_LIBS)
 
 $(BUILD_DIR)/examples/%.o: examples/%.c
 	$(call print_cmd,CC[EX],$<)
@@ -556,30 +552,50 @@ $(DEMO_PC32): examples/demo.c $(TARGET_PC32)
 # ------------------------------------------------------ #
 ifdef KOS_AVAILABLE
 
-KOS_ADDONS_DIR ?= $(KOS_BASE)/addons
+# Dreamcast install prefix. Modern KOS (>= 2.2.3) installs ports into the
+# sysroot ($(KOS_SYSROOT), exported by environ.sh): KOS_INC_PATHS carries
+# -isystem $(KOS_SYSROOT)/include and KOS_LIB_PATHS carries
+# -L$(KOS_SYSROOT)/lib, so consumers find <ramcast/ramcast.h> and
+# -lramcast_dc with no extra -I/-L. Pre-2.2.3 KOS (no KOS_SYSROOT) falls
+# back to the old addons tree. Override DC_INSTALL_*_DIR to relocate.
+ifneq ($(KOS_SYSROOT),)
+  DC_INSTALL_LIB_DIR ?= $(KOS_SYSROOT)/lib
+  DC_INSTALL_INC_DIR ?= $(KOS_SYSROOT)/include
+else
+  DC_INSTALL_LIB_DIR ?= $(KOS_BASE)/addons/lib/dreamcast
+  DC_INSTALL_INC_DIR ?= $(KOS_BASE)/addons/include
+endif
+# Legacy pre-sysroot location. uninstall_dreamcast also removes copies
+# there so migrating from an old addons install leaves nothing stale.
+DC_LEGACY_LIB_DIR := $(KOS_BASE)/addons/lib/dreamcast
+DC_LEGACY_INC_DIR := $(KOS_BASE)/addons/include
 
 install_dreamcast: $(TARGET_HW) $(TARGET_WRAP_DC)
-	@echo "====> Installing ramcast (Dreamcast) to $(KOS_ADDONS_DIR)..."
-	$(Q)mkdir -p $(KOS_ADDONS_DIR)/lib/dreamcast
-	$(Q)mkdir -p $(KOS_ADDONS_DIR)/include/ramcast
-	$(Q)cp -r $(INC_DIR)/ramcast/. $(KOS_ADDONS_DIR)/include/ramcast/
-	$(Q)cp $(TARGET_HW) $(KOS_ADDONS_DIR)/lib/dreamcast/
+	@echo "====> Installing ramcast (Dreamcast) to $(DC_INSTALL_LIB_DIR)..."
+	$(Q)mkdir -p $(DC_INSTALL_LIB_DIR)
+	$(Q)mkdir -p $(DC_INSTALL_INC_DIR)/ramcast
+	$(Q)cp -r $(INC_DIR)/ramcast/. $(DC_INSTALL_INC_DIR)/ramcast/
+	$(Q)cp $(TARGET_HW) $(DC_INSTALL_LIB_DIR)/
 	$(Q)if [ -f $(TARGET_WRAP_DC) ]; then \
-		cp $(TARGET_WRAP_DC) $(KOS_ADDONS_DIR)/lib/dreamcast/; \
+		cp $(TARGET_WRAP_DC) $(DC_INSTALL_LIB_DIR)/; \
 		echo "  + wrap lib installed"; \
 	fi
 	$(Q)if [ -f $(TARGET_DEBUG_DC) ]; then \
-		cp $(TARGET_DEBUG_DC) $(KOS_ADDONS_DIR)/lib/dreamcast/; \
+		cp $(TARGET_DEBUG_DC) $(DC_INSTALL_LIB_DIR)/; \
 		echo "  + debug lib installed"; \
 	fi
 	@echo "Installed! Library + full header tree (public + internal)."
 
 uninstall_dreamcast:
-	@echo "====> Uninstalling ramcast (Dreamcast) from $(KOS_ADDONS_DIR)..."
-	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast_dc.a
-	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast_wrap_dc.a
-	$(Q)rm -f $(KOS_ADDONS_DIR)/lib/dreamcast/libramcast_debug_dc.a
-	$(Q)rm -rf $(KOS_ADDONS_DIR)/include/ramcast
+	@echo "====> Uninstalling ramcast (Dreamcast) from $(DC_INSTALL_LIB_DIR)..."
+	$(Q)rm -f $(DC_INSTALL_LIB_DIR)/libramcast_dc.a
+	$(Q)rm -f $(DC_INSTALL_LIB_DIR)/libramcast_wrap_dc.a
+	$(Q)rm -f $(DC_INSTALL_LIB_DIR)/libramcast_debug_dc.a
+	$(Q)rm -rf $(DC_INSTALL_INC_DIR)/ramcast
+	$(Q)rm -f $(DC_LEGACY_LIB_DIR)/libramcast_dc.a
+	$(Q)rm -f $(DC_LEGACY_LIB_DIR)/libramcast_wrap_dc.a
+	$(Q)rm -f $(DC_LEGACY_LIB_DIR)/libramcast_debug_dc.a
+	$(Q)rm -rf $(DC_LEGACY_INC_DIR)/ramcast
 	@echo "Uninstalled! Library + header tree removed."
 
 else
@@ -672,6 +688,7 @@ config:
 	@echo "BIN_DIR:        $(BIN_DIR)"
 	@echo "INC_DIR:        $(INC_DIR)"
 	@echo "KOS_BASE:       $(KOS_BASE)"
+	@echo "KOS_SYSROOT:    $(or $(KOS_SYSROOT),<unset - addons fallback>)"
 	@echo ""
 	@echo "Debug targets:"
 	@echo "  make debug_pc      - Build ramcast + debug lib (64-bit)"

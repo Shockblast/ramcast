@@ -26,6 +26,16 @@ check_dreamcast() {
     check_cmd sh-elf-gcc
     check_cmd sh-elf-ld
     check_cmd sh-elf-ar
+    # SH4ZAM (USE_SH4ZAM=yes) is linked from the KOS sysroot. Soft warning
+    # only: 'no' in config.mk is a valid configuration without it.
+    if [ -n "${KOS_SYSROOT:-}" ]; then
+        if [ -f "$KOS_SYSROOT/lib/libsh4zam.a" ]; then
+            echo "  [FOUND] libsh4zam.a in sysroot ($KOS_SYSROOT/lib)"
+        else
+            echo "  [WARN]  libsh4zam.a missing from sysroot — build it with:"
+            echo "          make -C \${KOS_PORTS} sh4zam   (or set USE_SH4ZAM=no)"
+        fi
+    fi
 }
 
 check_pc() {

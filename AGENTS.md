@@ -44,6 +44,8 @@
 
 The debug companion **always** builds with `WITH_MEM_LOGGING=1` (forced in the Makefile debug rules).
 
+**KOS sysroot (modern KOS ≥ 2.2.3):** `make install_dreamcast` installs into `$(KOS_SYSROOT)/lib` + `$(KOS_SYSROOT)/include/ramcast` (falling back to the legacy `addons/` tree when `KOS_SYSROOT` is unset). SH4ZAM is **linked** (`-lsh4zam` from the sysroot, kos-ports build), not embedded — the old `$(KOS_PORTS)/sh4zam/dist/...` source path no longer exists. Consumers of `libramcast_dc.a` must also link `-lsh4zam` (Makroncast already does).
+
 ## Code structure
 
 ```
