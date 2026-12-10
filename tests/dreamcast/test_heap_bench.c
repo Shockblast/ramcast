@@ -39,6 +39,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <stdint.h>
+#include <errno.h>
 #include <unistd.h>
 #include <ramcast/ramcast.h>
 
@@ -88,8 +89,12 @@ static void sd_log_flush(void)
 		 * close path is the flush point.) */
 		fflush(sd_log);
 #ifdef PLATFORM_DREAMCAST
-		if (sd_mounted_by_us)
-			fs_fat_sync("/sd");
+		/* Unconditional: if /sd is ours this forces the FAT
+		 * caches to the card. If a loader mounted it with this
+		 * same driver instance it syncs that too; if the
+		 * loader uses a different driver it harmlessly
+		 * returns ENOENT from our empty registry. */
+		fs_fat_sync("/sd");
 #endif
 	}
 }
@@ -125,6 +130,7 @@ static int sd_log_begin(void)
 		printf("[step] sd: already mounted, log open\n");
 		return 1;
 	}
+	printf("[step] sd: fopen fail errno=%d\n", errno);
 
 	printf("[step] sd: sd_init iface=%s...\n",
 	       BENCH_SD_IF == SD_IF_SCIF ? "SCIF" : "SCI");
@@ -137,17 +143,21 @@ static int sd_log_begin(void)
 
 	if (sd_blockdev_for_partition(0, &sd_dev, &sd_partition_type) &&
 	    sd_blockdev_for_device(&sd_dev)) {
+		printf("[step] sd: no partition/device errno=%d\n", errno);
 		sd_shutdown();
 		return 0;
 	}
 
 	if (fs_fat_init()) {
+		printf("[step] sd: fs_fat_init FAILED errno=%d\n", errno);
 		sd_shutdown();
 		return 0;
 	}
 
 	printf("[step] sd: fs_fat_mount...\n");
 	if (fs_fat_mount("/sd", &sd_dev, FS_FAT_MOUNT_READWRITE)) {
+		printf("[step] sd: mount FAILED errno=%d "
+		       "(exFAT card? RW refused?)\n", errno);
 		fs_fat_shutdown();
 		sd_shutdown();
 		/* Maybe the loader mounted it after all / race: retry. */
@@ -155,14 +165,18 @@ static int sd_log_begin(void)
 		return sd_log != NULL;
 	}
 	sd_mounted_by_us = 1;
+	printf("[step] sd: mounted by us\n");
 
 	sd_log = sd_open_log();
+	if (!sd_log)
+		printf("[step] sd: fopen after mount FAILED errno=%d\n", errno);
 	return sd_log != NULL;
 }
 
 static void sd_log_end(void)
 {
 	if (sd_log) {
+		sd_log_flush();
 		fclose(sd_log);
 		sd_log = NULL;
 	}
@@ -329,6 +343,8 @@ int main(void)
 		/* Warm the stdio buffer now, while heap still exists. */
 		blog("--- heap_bench run --- (write test)\n");
 		sd_log_flush();
+		printf("[step] log warmup ftell=%ld\n",
+		       sd_log ? (long)ftell(sd_log) : -1L);
 	}
 
 	blog("[step] Mem_Init...\n");

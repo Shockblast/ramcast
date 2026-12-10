@@ -242,18 +242,24 @@ static void screen_clear(void)
 	tscr_row = TSCR_TOP_ROWS;
 }
 
-/* Reboot combo (A+B+X+Y+START held ~0.5s). MUST be checked before
- * testing CONT_START alone: the combo includes START, so a START
- * test first always wins and the reboot could never trigger. */
+/* Reboot combo (A+B+X+Y+START). MUST be checked before testing
+ * CONT_START alone: the combo includes START, so a START test first
+ * always wins and the reboot could never trigger.
+ *
+ * The counter decays instead of resetting: holding all five face
+ * buttons simultaneously on a stock Dreamcast pad is physically
+ * intermittent (fingers slip), so requiring 30 *consecutive* full
+ * frames rarely fires on hardware even though the logic is right.
+ * ~20 combo frames accumulated with slow decay triggers reboot. */
 static void screen_check_reboot(cont_state_t *st, int *hold)
 {
 	if (!st)
 		return;
 	if ((st->buttons & CONT_RESET_BUTTONS) == CONT_RESET_BUTTONS) {
-		if (++(*hold) > 30)
+		if (++(*hold) > 20)
 			arch_reboot();
-	} else {
-		*hold = 0;
+	} else if (*hold > 0) {
+		(*hold)--;
 	}
 }
 
