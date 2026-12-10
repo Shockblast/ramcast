@@ -20,6 +20,13 @@ typedef struct {
 Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(4) });
 ```
 
+Threading: on Linux the allocator is mutex-protected (recursive
+mutex). On Dreamcast the lock disables interrupts, so allocations
+from interrupt handlers are not a supported pattern; do not call
+`Mem_*` from ISRs. Call `Mem_Init` once from the main thread at
+startup — the auto-init in `Mem_Alloc`/`Mem_CreateIsland` is a
+fallback, not a synchronization mechanism.
+
 ### `void *Mem_Alloc(size_t size)`
 malloc replacement. Returns 32-byte aligned memory.
 - Tag: `RC_TAG_NONE`.
@@ -28,6 +35,12 @@ malloc replacement. Returns 32-byte aligned memory.
 ### `void *Mem_AllocTagged(size_t size, int tag)`
 Allocates with a tag for bulk operations.
 - Preferred tags: `RC_TAG_USER_BASE + X`.
+- Routing: if an island exists with this tag, the allocation comes
+  from that island first (O(1) bump; NOT individually freeable or
+  reallocable, and `Mem_BlockSize` returns 0). If the island is full
+  it silently falls back to the managed heap, so pointers with the
+  same tag may come from either place. Use a tag with no island (or
+  `Mem_Alloc`) when you need guaranteed managed-heap semantics.
 
 ### `void *Mem_Calloc(size_t n, size_t size)`
 Allocate + zero-initialize (overflow-checked, returns NULL on overflow).
@@ -49,7 +62,9 @@ Duplicate string via ramcast allocator.
 Returns usable size of a managed heap block. Returns 0 for island pointers.
 
 ### `void Mem_FreeTag(int tag)`
-Frees all blocks with a given tag (managed heap only).
+Frees all managed-heap blocks with a given tag AND clears every island
+with that tag (bump memory reclaimed instantly; buffers in those
+islands are invalidated via epoch — do not touch their handles after).
 
 ### `void Mem_EraseTag(int tag)`
 Hardware-accelerated wipe + free. Uses Store Queues to zero memory, then frees.
@@ -147,7 +162,18 @@ Fills the buffer with a byte pattern.
 Resizes buffer. DYNAMIC: always works (up to max_size). STATIC: only if buffer is the last one in the island. Returns 0 on success, -1 on failure.
 
 #### `void Mem_BufferDestroy(ramcast_buffer_t buf)`
-Destroys buffer. STATIC: marks invalid; if it's the last buffer, bumps pointer back. DYNAMIC: frees managed heap memory.
+Destroys buffer. STATIC: marks invalid; if it's the last buffer, bumps pointer back. DYNAMIC: frees managed heap memory and recycles its header, so create/destroy cycles do not exhaust the Internal Island.
+
+Buffer contract notes:
+
+- After `Mem_ClearIsland`/`Mem_EraseIsland`/`Mem_IslandRelease`, STATIC
+  handles are invalid: every accessor returns NULL/0 and operations
+  no-op (epoch check). Handles are raw pointers into bump memory, so
+  once a slot is reused a stale handle is indistinguishable from the
+  new buffer — never touch a handle after clearing its island.
+- Plain `Mem_IslandAlloc` and buffers may be mixed in the same island;
+  buffer enumeration follows the island's buffer list.
+- `Mem_IslandLock` blocks Create, Destroy **and Resize** (STATIC).
 
 ### Navigation
 
@@ -256,8 +282,9 @@ memmove wrapper. Uses SH4ZAM or libfastmem when available.
 Inline: `Mem_Set(dest, 0, size)`.
 
 ### `void Mem_ZeroSQ(void *dest, size_t size)`
-Store Queue zero. Requires 32-byte alignment, size multiple of 32.
-On Linux: falls back to memset.
+Store Queue zero. Unaligned heads/tails are handled with scalar
+writes; the 32B-multiple body uses SQ bursts on Dreamcast.
+On Linux: falls back to memset (so PC runs do not validate the SQ path).
 
 ### `void Mem_CopySQ(void *dest, const void *src, size_t size)`
 Store Queue copy. Same alignment requirements. On Linux: falls back to memcpy.
@@ -268,6 +295,12 @@ Store Queue copy. Same alignment requirements. On Linux: falls back to memcpy.
 
 ### `void Mem_Stats(FILE *out, int level)`
 Prints formatted report: total RAM, islands, managed heap usage, fragmentation.
+
+Fields: `total_used` is payload in use (island `used` + allocated
+managed blocks); `total_reserved` is pool carved into islands
+(headers, guards and unused island space included); `total_free` is
+pool still available to carve new islands. Reserved-but-unused island
+space is neither, so `total_used + total_free != total_ram`.
 
 ### `void Mem_GetStats(MemStats *stats)`
 ### `void Mem_GetTagStats(MemStats *stats, int tag)`
@@ -333,7 +366,7 @@ Install a custom log handler. Called for every log message.
 Full heap integrity scan with logging. Calls `Mem_Check` internally.
 
 ### `void Mem_DebugLeakReport(void)`
-Lists all unfreed allocations with tag, size, `__FILE__:__LINE__` of allocation site. Uses an internal hash table (1024 slots).
+Lists all unfreed allocations with tag, size, `__FILE__:__LINE__` of allocation site. Uses an internal hash table sized to fit the Internal Island (8192 slots with `RAMCAST_INTERNAL_KB=512`, fewer with a warning otherwise; if it does not fit at all the report says tracking is DISABLED rather than "no leaks").
 
 ### `void Mem_DebugCanaryReport(void)`
 Scans all managed blocks for dead canaries and reports them.
@@ -342,7 +375,9 @@ Scans all managed blocks for dead canaries and reports them.
 Prints complete snapshot: pool info, all islands, managed heap summary, block counts, fragmentation. Useful for post-mortem analysis.
 
 ### `void Mem_DebugSnapshot(const char *path)`
-Writes complete ramcast state to a binary file for offline inspection.
+Writes a binary snapshot of ramcast metadata (pool layout, islands,
+buffers, managed-heap bounds) for offline inspection. It does not
+contain heap/island memory contents.
 **PC only** (Dreamcast pending).
 - File format: `"RCMP"` magic header + section-based (pool, islands, buffers, managed heap).
 - Requires debug companion linked.

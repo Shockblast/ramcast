@@ -7,11 +7,11 @@
 
 ## 🚀 Features
 
-- **Store Queue Power**: `Mem_ZeroSQ` and `Mem_CopySQ` utilize the SH-4's 32-byte Write Combine Buffer to maximize bus throughput (**~800 MB/s**).
+- **Store Queue Power**: `Mem_ZeroSQ` and `Mem_CopySQ` utilize the SH-4's 32-byte Write Combine Buffer to maximize bus throughput (187 MB/s measured on Flycast, below; real-hardware numbers pending).
 - **Island Architecture**: Carve out dedicated memory pools (Islands) for levels, renderers, or audio buffers. Resetting an island is O(1).
 - **Named Buffers (NEW)**: Create taggable, named buffers within islands (`Mem_BufferCreate`) or on the managed heap (`Mem_BufferCreateDynamic`). Walk, find, resize, and dump them. Island lock/unlock prevents accidental modification in runtime.
 - **Tag System**: Group allocations by `RC_TAG_LEVEL`, `RC_TAG_ENEMY`, etc., and free them all instantly with `Mem_FreeTag()`.
-- **Entity Container**: A high-performance, handle-based entity manager with O(1) removals (Swap-and-Pop) and automatic defragmentation.
+- **Entity grouping via tags/islands**: entities and their assets are grouped with `RC_TAG_ENTITIES` and per-subsystem islands, so a level/entity reset is a tag free or an island clear. (There is no separate entity-container type in the library.)
 - **Multi-Target Support**:
 	- `libramcast_dc.a` (DC): Store Queue burst writes for Dreamcast hardware and emulators.
 	- `libramcast_pc.a` (PC): Native Linux build with the same Island API. Perfect for GDB/Valgrind debugging.
@@ -153,7 +153,7 @@ Mem_SetDebugLevel(RC_DBG_WARN);    // only warnings and errors
 Mem_DebugCheck();      // full heap integrity scan + canaries
 Mem_DebugLeakReport(); // list unfreed allocations with caller info
 Mem_DebugCrashDump();  // snapshot of all islands and heap state
-Mem_DebugSnapshot("/tmp/ramcast_crash.rcdump"); // binary core dump for offline inspection
+Mem_DebugSnapshot("/tmp/ramcast_crash.rcdump"); // binary metadata snapshot (pool/islands/buffers layout, no memory contents)
 
 // Redirect output
 Mem_SetDebugOutput(RC_DBG_OUT_BOTH);       // serial + file
@@ -196,6 +196,7 @@ Customize via `config.mk` (copy from `config.mk.example`) or `make` flags.
 | `USE_SH4ZAM` | `yes` | Enable SH4ZAM optimized memcpy on Dreamcast |
 | `USE_SQ` | `yes` | Store Queue writes (Dreamcast only) |
 | `WITH_MEM_LOGGING` | `no` | Enable `RAMCAST_LOG()` in base library (debug companion has logging always on) |
+| `RAMCAST_INTERNAL_KB` | `32` | Internal island size in KB (buffer/region headers; 512+ for the full debug tracker — `./ramcast pc` and debug-test commands default to 512 and force a rebuild) |
 
 **Debug companion** (`libramcast_debug`) is built with `./ramcast pc` / `./ramcast dc`. Use `make pc` for base-only without debug lib.
 ---
