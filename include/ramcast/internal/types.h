@@ -83,7 +83,7 @@ extern size_t ramcast_internal_size; /* carved size (debug tracker sizing) */
 extern struct ramcast_island_s *ramcast_island_head;
 extern struct ramcast_island_s *ramcast_island_tail;
 extern ramcast_block_t *ramcast_fast_head;
-extern ramcast_block_t *ramcast_alloc_cursor; /* next-fit roving start (RAMCAST_NEXT_FIT) */
+extern ramcast_block_t *ramcast_alloc_cursor; /* next-fit roving start (default; RAMCAST_FIRST_FIT disables) */
 extern uint8_t *ramcast_managed_heap_end;
 extern size_t ramcast_stack_margin;
 

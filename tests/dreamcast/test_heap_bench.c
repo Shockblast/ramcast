@@ -15,8 +15,8 @@
  *   D  mixed sizes    — fill with mixed sizes, 5% holes, random churn
  *
  * Build twice and compare on the same hardware:
- *   1. default lib:        test_heap_bench.elf   (first-fit)
- *   2. -DRAMCAST_NEXT_FIT: test_heap_bench_nf.elf (roving cursor)
+ *   1. default lib:                  test_heap_bench_nf.elf (next-fit, default)
+ *   2. -DRAMCAST_FIRST_FIT:          test_heap_bench.elf    (legacy first-fit)
  *
  * Output is triple: every line goes to the 640x480 screen, to serial
  * (dbgio, via tprintf), AND to persistent storage so results can be
@@ -59,12 +59,12 @@
 #define HEAP_BYTES RAMCAST_MB(8)
 /* Per-strategy destinations: each binary writes its OWN files so
  * runs never overwrite or interleave each other's results. */
-#ifdef RAMCAST_NEXT_FIT
-#define SD_LOG_PATH "/sd/heap_nf.log"
-#define VMU_NAME    "BENCHNF"
-#else
+#ifdef RAMCAST_FIRST_FIT
 #define SD_LOG_PATH "/sd/heap_ff.log"
 #define VMU_NAME    "BENCHFF"
+#else
+#define SD_LOG_PATH "/sd/heap_nf.log"
+#define VMU_NAME    "BENCHNF"
 #endif
 
 static void *ptrs[MAX_BLOCKS];
@@ -480,10 +480,10 @@ int main(void)
 	Mem_Init(&(MemConfig){ .heap_size = HEAP_BYTES });
 	blog("[step] Mem_Init done\n");
 
-#ifdef RAMCAST_NEXT_FIT
-	blog("=== heap bench: NEXT-FIT (roving cursor) ===\n");
-#else
+#ifdef RAMCAST_FIRST_FIT
 	blog("=== heap bench: FIRST-FIT (from head) ===\n");
+#else
+	blog("=== heap bench: NEXT-FIT (roving cursor) ===\n");
 #endif
 	blog("heap=%uKB pool=%uKB (integer ns/op, alloc+free)\n",
 	     (unsigned int)(HEAP_BYTES / 1024),
