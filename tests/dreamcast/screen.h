@@ -242,10 +242,26 @@ static void screen_clear(void)
 	tscr_row = TSCR_TOP_ROWS;
 }
 
+/* Reboot combo (A+B+X+Y+START held ~0.5s). MUST be checked before
+ * testing CONT_START alone: the combo includes START, so a START
+ * test first always wins and the reboot could never trigger. */
+static void screen_check_reboot(cont_state_t *st, int *hold)
+{
+	if (!st)
+		return;
+	if ((st->buttons & CONT_RESET_BUTTONS) == CONT_RESET_BUTTONS) {
+		if (++(*hold) > 30)
+			arch_reboot();
+	} else {
+		*hold = 0;
+	}
+}
+
 static void screen_pause(const char *what)
 {
 #if TSCR_PAGED
 	int frames = 0;
+	int reset_hold = 0;
 
 	tprintf("-- %s: START=cont --\n", what);
 	for (;;) {
@@ -253,6 +269,7 @@ static void screen_pause(const char *what)
 		if (dev) {
 			cont_state_t *st =
 				(cont_state_t *)maple_dev_status(dev);
+			screen_check_reboot(st, &reset_hold);
 			if (st && (st->buttons & CONT_START))
 				break;
 		}
@@ -266,6 +283,7 @@ static void screen_pause(const char *what)
 		if (dev) {
 			cont_state_t *st =
 				(cont_state_t *)maple_dev_status(dev);
+			screen_check_reboot(st, &reset_hold);
 			if (!st || !(st->buttons & CONT_START))
 				break;
 		} else {
@@ -306,22 +324,23 @@ static void screen_halt(void)
 		if (dev) {
 			cont_state_t *st =
 				(cont_state_t *)maple_dev_status(dev);
-			if (st) {
-				if (st->buttons & CONT_START)
-					break;
-				if ((st->buttons & CONT_RESET_BUTTONS)
-				    == CONT_RESET_BUTTONS) {
-					if (++reset_hold > 30)
-						arch_reboot();
-				} else {
-					reset_hold = 0;
-				}
-			}
+			/* Combo BEFORE lone START (see screen_check_reboot). */
+			screen_check_reboot(st, &reset_hold);
+			if (st && (st->buttons & CONT_START))
+				break;
 		}
 		vid_waitvbl();
 	}
-	for (;;)
+	for (;;) {
+		/* Holding the report: the combo still reboots from here. */
+		maple_device_t *dev = maple_enum_type(0, MAPLE_FUNC_CONTROLLER);
+		if (dev) {
+			cont_state_t *st =
+				(cont_state_t *)maple_dev_status(dev);
+			screen_check_reboot(st, &reset_hold);
+		}
 		vid_waitvbl();
+	}
 }
 
 #endif /* RAMCAST_DC_SCREEN_H */
