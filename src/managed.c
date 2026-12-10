@@ -30,24 +30,61 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 
 	size = RAMCAST_ALIGN_32(size);
 	
-	/* Managed Allocator (First Fit) */
-	ramcast_block_t *curr = ramcast_fast_head;
+	/* Managed Allocator search.
+	 * Default: first-fit from the head. With RAMCAST_NEXT_FIT the
+	 * search starts at a roving cursor (where the previous alloc
+	 * stopped) and wraps once: same first suitable block found
+	 * relative to the cursor, but steady-state churn no longer
+	 * rescans the densely-allocated low addresses on every alloc.
+	 * The cursor is revalidated here and adjusted on coalesce in
+	 * ramcast_free_locked, because merging removes block headers. */
 	ramcast_block_t *best = NULL;
-	
-	while (curr) {
-		/* Prefetch next block in managed heap */
-		if (curr->next) ram_pref(curr->next);
+#ifdef RAMCAST_NEXT_FIT
+	{
+		ramcast_block_t *start = ramcast_fast_head;
+		ramcast_block_t *cur = ramcast_alloc_cursor;
+		if (cur && (uint8_t *)cur >= (uint8_t *)ramcast_fast_head &&
+		    (uint8_t *)cur < ramcast_managed_heap_end &&
+		    cur->magic == RAMCAST_BLOCK_MAGIC &&
+		    (!cur->prev || cur->prev->next == cur) &&
+		    (!cur->next || cur->next->prev == cur))
+			start = cur;
+		ramcast_alloc_cursor = start;
 
-		if (RAMCAST_UNLIKELY(curr->magic != RAMCAST_BLOCK_MAGIC)) {
-			 RAMCAST_ERROR(1, "Mem_Alloc: Heap Corruption at %p!\n", curr);
+		for (int pass = 0; pass < 2 && !best; pass++) {
+			ramcast_block_t *curr = (pass == 0) ? start : ramcast_fast_head;
+			while (curr && (pass == 0 || curr != start)) {
+				if (curr->next) ram_pref(curr->next);
+				if (RAMCAST_UNLIKELY(curr->magic != RAMCAST_BLOCK_MAGIC)) {
+					RAMCAST_ERROR(1, "Mem_Alloc: Heap Corruption at %p!\n", curr);
+				}
+				if (curr->free && curr->size >= size) {
+					best = curr;
+					break;
+				}
+				curr = curr->next;
+			}
 		}
-
-		if (curr->free && curr->size >= size) {
-			best = curr;
-			break; 
-		}
-		curr = curr->next;
 	}
+#else
+	{
+		ramcast_block_t *curr = ramcast_fast_head;
+		while (curr) {
+			/* Prefetch next block in managed heap */
+			if (curr->next) ram_pref(curr->next);
+
+			if (RAMCAST_UNLIKELY(curr->magic != RAMCAST_BLOCK_MAGIC)) {
+				 RAMCAST_ERROR(1, "Mem_Alloc: Heap Corruption at %p!\n", curr);
+			}
+
+			if (curr->free && curr->size >= size) {
+				best = curr;
+				break;
+			}
+			curr = curr->next;
+		}
+	}
+#endif
 
 	if (RAMCAST_UNLIKELY(!best)) {
 		/* Unlock before Mem_GetStats: do not depend on the lock
@@ -80,6 +117,11 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 		best->next = new_block;
 		best->size = size;
 	}
+
+#ifdef RAMCAST_NEXT_FIT
+	/* Resume the next search just past this block (wrap at the end). */
+	ramcast_alloc_cursor = best->next ? best->next : ramcast_fast_head;
+#endif
 
 	best->free = 0;
 	best->tag = tag;
@@ -257,11 +299,21 @@ bool ramcast_free_locked(void *ptr) {
 
 	/* Coalesce */
 	if (block->next && block->next->free) {
+#ifdef RAMCAST_NEXT_FIT
+		/* The next header disappears into this block. */
+		if (ramcast_alloc_cursor == block->next)
+			ramcast_alloc_cursor = block;
+#endif
 		block->size += sizeof(ramcast_block_t) + block->next->size;
 		block->next = block->next->next;
 		if (block->next) block->next->prev = block;
 	}
 	if (block->prev && block->prev->free) {
+#ifdef RAMCAST_NEXT_FIT
+		/* This header disappears into prev. */
+		if (ramcast_alloc_cursor == block)
+			ramcast_alloc_cursor = block->prev;
+#endif
 		block->prev->size += sizeof(ramcast_block_t) + block->size;
 		block->prev->next = block->next;
 		if (block->next) block->next->prev = block->prev;

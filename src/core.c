@@ -12,6 +12,7 @@ uint8_t *ramcast_current_floor = NULL;
 struct ramcast_island_s *ramcast_island_head = NULL;
 struct ramcast_island_s *ramcast_island_tail = NULL;
 ramcast_block_t *ramcast_fast_head = NULL;
+ramcast_block_t *ramcast_alloc_cursor = NULL;
 uint8_t *ramcast_managed_heap_end = NULL;
 
 /* Internal Island - separate debug universe */
@@ -81,6 +82,7 @@ static void init_managed_heap(size_t size) {
 		ramcast_fast_head->free = 1;
 		ramcast_fast_head->magic = RAMCAST_BLOCK_MAGIC;
 		ramcast_fast_head->sentinel = RAMCAST_BLOCK_SENTINEL;
+		ramcast_alloc_cursor = ramcast_fast_head;
 
 		RAMCAST_LOG("ramcast: 'System' island (%s) initialized for managed heap.\n",
 				   ramcast_format_size(size));

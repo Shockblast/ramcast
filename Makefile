@@ -71,6 +71,7 @@ DC_TEST_SRCS := tests/dreamcast/test_sq_bench.c \
                 tests/dreamcast/test_kos_coexistence.c \
                 tests/dreamcast/test_hw_smoke.c \
                 tests/dreamcast/test_hello.c \
+                 tests/dreamcast/test_heap_bench.c \
                 tests/dreamcast/test_screenonly.c
 
 # PC-compatible test sources (all multiplataforma tests)
