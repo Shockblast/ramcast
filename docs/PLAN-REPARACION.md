@@ -210,6 +210,14 @@ supera el beneficio teórico.
 1. Medir: `tests/test_bench.c` + un bench nuevo de patrón tipo Quake
    (miles de allocs pequeños intercalados con frees, tags de nivel, y
    `FreeTag` periódico) en PC y Flycast.
+   **Ojo con Flycast:** sus tiempos no son extrapolables a hardware —
+   el FS virtual elimina la latencia de seek de la SD (en hardware,
+   un seek por cada `.wal` no encontrado agregaba ~1:10 al tiempo de
+   carga de un mapa; en Flycast ese coste es invisible y el mapa
+   carga igual que siempre). En Flycast solo valen los **contadores
+   deterministas** (bloques escaneados por alloc, allocs por frame en
+   un timedemo), que no dependen del host; los tiempos absolutos de
+   carga/IO/caché deben medirse en hardware real vía SD/Dreamshell.
 2. Candidatos, en orden de invasividad:
    - **Next-fit/roving pointer** (empezar el escaneo donde acabó el
      anterior): cambio mínimo, gran mejora con free-list larga.
@@ -277,8 +285,9 @@ círculo documental y de hardware.
   hueco queda documentada en API.md (es inherente a handles-puntero).
 - **Fase 5 (rendimiento del heap): diferida a propósito.** El plan exige
   medición previa; no se ha cambiado el allocator. Siguiente paso
-  sugerido: bench con patrón tipo Quake en PC/Flycast y, solo si los
-  números lo justifican, next-fit.
+  sugerido: contadores de escaneos (deterministas, válidos en
+  Flycast) + tiempos solo en hardware — los tiempos de Flycast no
+  representan la SD ni la caché real (ver Fase 5).
 - **Fase 7: compilación DC verificada** (`./ramcast dc` y
   `./ramcast test` en el container KOSAIO, SH-4 real, sin warnings
   nuevos). Ejecución en Flycast/hardware pendiente (no había emulador
