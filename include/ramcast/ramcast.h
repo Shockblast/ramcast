@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h> /* RAMCAST_ERROR(1,...) expands to abort() */
 
 #include "internal/cache.h"
 #include "internal/lock.h"

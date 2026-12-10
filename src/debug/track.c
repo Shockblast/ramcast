@@ -3,26 +3,75 @@
 #include <ramcast/ramcast.h>
 #include "debug_internal.h"
 
-static RAMCAST_INLINE uint32_t ptr_hash(void *ptr) {
+static RAMCAST_INLINE uint32_t ptr_hash(void *ptr, uint32_t buckets) {
 	uintptr_t v = (uintptr_t)ptr;
 	v = (v >> 5) ^ (v << 17);
 	v = v * 0x9E3779B9u;
-	return v % DEBUG_TRACKER_BUCKETS;
+	return buckets ? (uint32_t)(v % buckets) : 0;
 }
 
 void debug_tracker_init(void) {
 	if (debug_tracker) return;
-	debug_tracker = (debug_tracker_t *)ramcast_internal_alloc(
-		sizeof(*debug_tracker), 32);
-	if (!debug_tracker) {
-		debug_log_raw("[FATAL] debug_tracker_init: out of internal memory\n");
+
+	/* Adapt the table to whatever Internal Island was carved: the
+	 * full DEBUG_TRACKER_BUCKETS needs ~320 KB on PC64 / ~192 KB on
+	 * Dreamcast, far above the 16-32 KB release default. Pick the
+	 * largest power of two that fits what is actually available,
+	 * and say so loudly instead of failing silently. */
+	size_t avail = 0;
+	if (ramcast_internal_base && ramcast_internal_size > ramcast_internal_used)
+		avail = ramcast_internal_size - ramcast_internal_used;
+
+	/* Reserve space for the tracker struct itself plus padding. */
+	if (avail > 1024) avail -= 1024; else avail = 0;
+	size_t max_buckets = avail / sizeof(debug_tracker_slot_t);
+	uint32_t buckets = 64;
+	while (buckets * 2u <= DEBUG_TRACKER_BUCKETS &&
+	       (size_t)(buckets * 2u) <= max_buckets)
+		buckets *= 2u;
+
+	if (max_buckets < 64) {
+		debug_log_write(RC_DBG_ERROR, __FILE__, __LINE__,
+		                "debug tracker DISABLED: internal island too small "
+		                "(%zu KB); rebuild with RAMCAST_INTERNAL_KB=512 for tracking.",
+		                ramcast_internal_size / 1024);
 		return;
 	}
 
-	memset(debug_tracker, 0, sizeof(*debug_tracker));
+	debug_tracker_t *t = (debug_tracker_t *)ramcast_internal_alloc(
+		sizeof(*t), 32);
+	if (!t) {
+		debug_log_write(RC_DBG_ERROR, __FILE__, __LINE__,
+		                "debug tracker DISABLED: out of internal memory");
+		return;
+	}
+	memset(t, 0, sizeof(*t));
 
-	for (int i = 0; i < DEBUG_TRACKER_BUCKETS; i++) {
-		debug_tracker->slots[i].alloc_id = DEBUG_TRACKER_INVALID;
+	t->slots = (debug_tracker_slot_t *)ramcast_internal_alloc(
+		(size_t)buckets * sizeof(debug_tracker_slot_t), 32);
+	if (!t->slots) {
+		debug_log_write(RC_DBG_ERROR, __FILE__, __LINE__,
+		                "debug tracker DISABLED: out of internal memory");
+		return;
+	}
+	memset(t->slots, 0, (size_t)buckets * sizeof(debug_tracker_slot_t));
+	t->bucket_count = buckets;
+
+	for (uint32_t i = 0; i < buckets; i++) {
+		t->slots[i].alloc_id = DEBUG_TRACKER_INVALID;
+	}
+
+	debug_tracker = t;
+
+	if (buckets < DEBUG_TRACKER_BUCKETS) {
+		debug_log_write(RC_DBG_WARN, __FILE__, __LINE__,
+		                "Leak tracker limited to %u buckets (internal island %zu KB); "
+		                "rebuild with RAMCAST_INTERNAL_KB=512 for %d.",
+		                buckets, ramcast_internal_size / 1024,
+		                DEBUG_TRACKER_BUCKETS);
+	} else {
+		debug_log_write(RC_DBG_INFO, __FILE__, __LINE__,
+		                "Leak tracker ready (%u buckets).", buckets);
 	}
 }
 
@@ -34,13 +83,14 @@ void debug_tracker_destroy(void) {
 void debug_tracker_add(void *ptr, size_t size, int tag,
                        const char *file, int line)
 {
-	if (!debug_tracker) return;
+	if (!debug_tracker || !debug_tracker->slots || !debug_tracker->bucket_count) return;
 	if (!ptr) return;
 
-	uint32_t bucket = ptr_hash(ptr);
+	uint32_t buckets = debug_tracker->bucket_count;
+	uint32_t bucket = ptr_hash(ptr, buckets);
 
-	for (int attempt = 0; attempt < DEBUG_TRACKER_BUCKETS; attempt++) {
-		uint32_t idx = (bucket + attempt) % DEBUG_TRACKER_BUCKETS;
+	for (uint32_t attempt = 0; attempt < buckets; attempt++) {
+		uint32_t idx = (bucket + attempt) % buckets;
 		if (debug_tracker->slots[idx].alloc_id == DEBUG_TRACKER_INVALID) {
 			debug_tracker->slots[idx].ptr      = ptr;
 			debug_tracker->slots[idx].size     = size;
@@ -58,17 +108,18 @@ void debug_tracker_add(void *ptr, size_t size, int tag,
 	}
 
 	debug_log_write(RC_DBG_WARN, __FILE__, __LINE__,
-	                "Tracker table full (%d entries). Allocation %p not tracked.",
-	                DEBUG_TRACKER_BUCKETS, ptr);
+	                "Tracker table full (%u entries). Allocation %p not tracked.",
+	                buckets, ptr);
 }
 
 void debug_tracker_remove(void *ptr) {
-	if (!debug_tracker || !ptr) return;
+	if (!debug_tracker || !debug_tracker->slots || !debug_tracker->bucket_count || !ptr) return;
 
-	uint32_t bucket = ptr_hash(ptr);
+	uint32_t buckets = debug_tracker->bucket_count;
+	uint32_t bucket = ptr_hash(ptr, buckets);
 
-	for (int attempt = 0; attempt < DEBUG_TRACKER_BUCKETS; attempt++) {
-		uint32_t idx = (bucket + attempt) % DEBUG_TRACKER_BUCKETS;
+	for (uint32_t attempt = 0; attempt < buckets; attempt++) {
+		uint32_t idx = (bucket + attempt) % buckets;
 		if (debug_tracker->slots[idx].ptr == ptr
 		    && debug_tracker->slots[idx].alloc_id != DEBUG_TRACKER_INVALID) {
 			debug_tracker->slots[idx].ptr = NULL;
@@ -80,31 +131,22 @@ void debug_tracker_remove(void *ptr) {
 }
 
 void debug_tracker_dump(void) {
-	if (!debug_tracker) return;
+	if (!debug_tracker || !debug_tracker->slots) return;
 
 	int leaked = 0;
 	debug_log_raw("\n--- Allocation Leak Report ---\n");
 
-	for (int i = 0; i < DEBUG_TRACKER_BUCKETS; i++) {
+	for (uint32_t i = 0; i < debug_tracker->bucket_count; i++) {
 		if (debug_tracker->slots[i].alloc_id == DEBUG_TRACKER_INVALID)
 			continue;
 
 		leaked++;
 		debug_tracker_slot_t *s = &debug_tracker->slots[i];
 
-		char size_buf[32];
-		if (s->size >= RAMCAST_MB(1))
-			snprintf(size_buf, sizeof(size_buf), "%.2f MB",
-			         s->size / (double)RAMCAST_MB(1));
-		else if (s->size >= 1024)
-			snprintf(size_buf, sizeof(size_buf), "%.2f KB",
-			         s->size / 1024.0);
-		else
-			snprintf(size_buf, sizeof(size_buf), "%zu B", s->size);
-
 		debug_log_write(RC_DBG_WARN, s->file, s->line,
 		                "LEAK #%u: %p  tag=%d  size=%s",
-		                s->alloc_id, s->ptr, s->tag, size_buf);
+		                s->alloc_id, s->ptr, s->tag,
+		                mem_format_size(s->size));
 	}
 
 	debug_log_write(RC_DBG_INFO, __FILE__, __LINE__,

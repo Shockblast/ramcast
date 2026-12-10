@@ -97,9 +97,10 @@ Commands:
 
 Options:
   --debug          Build with debug symbols
-  --internal-kb N  Internal universe size in KB (default 32; 512+ for
-                   debug-tracker sessions). Forces a clean rebuild of the
-                   DC objects so the new value always takes effect.
+  --internal-kb N  Internal universe size in KB (base builds: 32;
+                   pc/debug commands default to 512 for the tracker).
+                   Forces a clean rebuild of the affected objects so
+                   the new value always takes effect.
   --verbose        Verbose make output
 
 Compile location is set in config.sh via COMPILE_HOST (0=container w/ host fallback, 1=host).
@@ -308,10 +309,24 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
+# Debug-companion commands build base+debug as a pair, and the base
+# lib's Internal Island must fit the tracker (~320 KB on PC64). When
+# no explicit size was given, default those commands to 512 KB.
+case "$CMD" in
+	pc|pc32|debug-test-pc|debug-test-pc32)
+		if [ -z "$INTERNAL_KB_REQ" ]; then
+			INTERNAL_KB_REQ=512
+			MAKE_OPTS="$MAKE_OPTS RAMCAST_INTERNAL_KB=512"
+			print_info "Debug companion build: defaulting INTERNAL_KB=512"
+		fi
+		;;
+esac
+
 # A different INTERNAL_KB changes codegen but not file mtimes, so make
 # alone would report "nothing to be done" and keep the stale lib. When
-# the flag is given, drop the DC objects/libs up front (shared mount,
-# works for host and container builds alike).
+# the flag is given (or defaulted above), drop the affected
+# objects/libs up front (shared mount, works for host and container
+# builds alike).
 if [ -n "$INTERNAL_KB_REQ" ]; then
 	case "$CMD" in
 		lib|dc|test|example|all|install|install-dreamcast)
@@ -319,6 +334,20 @@ if [ -n "$INTERNAL_KB_REQ" ]; then
 			rm -rf "$SCRIPT_DIR/build/hw" \
 				"$SCRIPT_DIR/lib/libramcast_dc.a" \
 				"$SCRIPT_DIR/lib/libramcast_debug_dc.a"
+			;;
+		pc|debug-test-pc)
+			print_info "INTERNAL_KB=$INTERNAL_KB_REQ: forcing PC rebuild..."
+			rm -rf "$SCRIPT_DIR/build/pc" \
+				"$SCRIPT_DIR/lib/libramcast_pc.a" \
+				"$SCRIPT_DIR/lib/libramcast_debug_pc.a" \
+				"$SCRIPT_DIR/lib/libramcast_wrap_pc.a"
+			;;
+		pc32|debug-test-pc32)
+			print_info "INTERNAL_KB=$INTERNAL_KB_REQ: forcing PC32 rebuild..."
+			rm -rf "$SCRIPT_DIR/build/pc32" \
+				"$SCRIPT_DIR/lib/libramcast_pc32.a" \
+				"$SCRIPT_DIR/lib/libramcast_debug_pc32.a" \
+				"$SCRIPT_DIR/lib/libramcast_wrap_pc32.a"
 			;;
 	esac
 fi

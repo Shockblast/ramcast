@@ -36,7 +36,10 @@ void Mem_DebugCheck(void) {
 }
 
 void Mem_DebugLeakReport(void) {
-	if (debug_tracker && debug_tracker->entry_count > 0) {
+	if (!debug_tracker || !debug_tracker->slots || !debug_tracker->bucket_count) {
+		debug_log_raw("Leak tracking DISABLED (tracker unavailable; "
+		              "rebuild with RAMCAST_INTERNAL_KB=512).\n");
+	} else if (debug_tracker->entry_count > 0) {
 		debug_tracker_dump();
 	} else {
 		debug_log_raw("No leaks detected (tracker empty).\n");
@@ -58,6 +61,13 @@ void ramcast_debug_lifecycle_init(void) {
 	                  | RAMCAST_DBG_TRACK | RAMCAST_DBG_LOGGING;
 
 	debug_tracker_init();
+
+#if defined(PLATFORM_LINUX)
+	/* Automatic leak dump at exit (idempotent: the shutdown hook
+	 * nulls the tracker). On Dreamcast there is no equivalent exit
+	 * path; call ramcast_debug_lifecycle_shutdown() explicitly. */
+	atexit(ramcast_debug_lifecycle_shutdown);
+#endif
 
 	debug_log_raw("\n=== libramcast_debug: enabled ===\n");
 	debug_log_raw("   canary  + guard  + fill  + track  + logging\n\n");

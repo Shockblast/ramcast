@@ -15,9 +15,20 @@ RAMCAST_ATTR_COLD const char *ramcast_format_size(size_t bytes) {
 	char *buf = bufs[idx];
 	idx = (idx + 1) % 4;
 
-	if (bytes >= RAMCAST_MB(1)) snprintf(buf, 32, "%.2f MB", bytes / (double)RAMCAST_MB(1));
-	else if (bytes >= 1024) snprintf(buf, 32, "%.2f KB", bytes / 1024.0);
-	else snprintf(buf, 32, "%zu B", bytes);
+	/* Integer-only formatting on purpose: on Dreamcast the first
+	 * float printf can malloc from the KOS heap, which may already
+	 * be exhausted by the time stats are requested. */
+	if (bytes >= RAMCAST_MB(1)) {
+		size_t whole = bytes / RAMCAST_MB(1);
+		size_t frac = ((bytes % RAMCAST_MB(1)) * 100) / RAMCAST_MB(1);
+		snprintf(buf, 32, "%zu.%02zu MB", whole, frac);
+	} else if (bytes >= 1024) {
+		size_t whole = bytes / 1024;
+		size_t frac = ((bytes % 1024) * 100) / 1024;
+		snprintf(buf, 32, "%zu.%02zu KB", whole, frac);
+	} else {
+		snprintf(buf, 32, "%zu B", bytes);
+	}
 	return buf;
 }
 
@@ -70,7 +81,15 @@ RAMCAST_ATTR_COLD void Mem_GetStats(MemStats *stats) {
 		curr = curr->next;
 	}
 	stats->total_used = total_used;
-	stats->total_free = stats->total_ram - total_used;
+	/* Honest free: what remains carvable from the pool above the
+	 * current floor. Reserved-but-unused island space (including the
+	 * System heap island) is neither used nor free, so total_used +
+	 * total_free intentionally does not equal total_ram. */
+	size_t floor_used = ramcast_current_floor
+		? (size_t)(ramcast_current_floor - ramcast_pool) : 0;
+	stats->total_reserved = floor_used;
+	stats->total_free = (stats->total_ram > floor_used)
+		? stats->total_ram - floor_used : 0;
 
 	/* Fragmentation score */
 	if (ramcast_fast_head) {
@@ -158,6 +177,7 @@ RAMCAST_ATTR_COLD void Mem_Stats(FILE *out, int level) {
 	}
 	fprintf(out, "----------------------------------------------------------------------\n");
 	fprintf(out, "Total Used  : %s\n", ramcast_format_size(st.total_used));
+	fprintf(out, "Reserved    : %s\n", ramcast_format_size(st.total_reserved));
 	fprintf(out, "Total Free  : %s\n", ramcast_format_size(st.total_free));
 	if (st.fragmentation_score >= 0)
 		fprintf(out, "Fragmentation: %d/100\n", st.fragmentation_score);
@@ -180,7 +200,7 @@ RAMCAST_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
 		if (!block->free && block->tag == tag && block->size >= min_size) {
 			uint8_t *data __attribute__((unused)) = (uint8_t *)(block + 1);
 			printf("  %p: %zu bytes | ", (void *)data, block->size);
-			for (int i = 0; i < 8 && i < block->size; i++) printf("%02x ", data[i]);
+			for (size_t i = 0; i < 8 && i < block->size; i++) printf("%02x ", data[i]);
 			printf("\n");
 		}
 		block = block->next;

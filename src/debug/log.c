@@ -26,6 +26,11 @@ void debug_log_write(int level, const char *file, int line,
 	off += vsnprintf(buf + off, sizeof(buf) - off, fmt, args);
 	va_end(args);
 
+	/* vsnprintf returns the would-be length: clamp BEFORE using
+	 * off as an index again, or sizeof-off underflows. */
+	if (off < 0 || off >= (int)sizeof(buf) - 2)
+		off = sizeof(buf) - 2;
+
 	if (level >= RC_DBG_TRACE && file) {
 		off += snprintf(buf + off, sizeof(buf) - off, "  [%s:%d]", file, line);
 	}
@@ -76,6 +81,9 @@ void ramcast_debug_log(int level, const char *file, int line,
 	va_start(args, fmt);
 	off += vsnprintf(buf + off, sizeof(buf) - off, fmt, args);
 	va_end(args);
+
+	if (off < 0 || off >= (int)sizeof(buf) - 2)
+		off = sizeof(buf) - 2;
 
 	if (file) {
 		off += snprintf(buf + off, sizeof(buf) - off, "  [%s:%d]", file, line);

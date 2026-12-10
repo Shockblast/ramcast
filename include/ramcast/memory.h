@@ -19,6 +19,7 @@ typedef struct {
 	size_t total_islands;
 	size_t managed_used;
 	size_t managed_free;
+	size_t total_reserved; /* pool carved into islands (floor offset) */
 	int    fragmentation_score; /* 0 (none) .. 100 (worst) */
 } MemStats;
 

@@ -7,7 +7,7 @@ void ramcast_debug_guard_set(uint32_t *addr, size_t count) {
 	(void)addr; (void)count;
 }
 
-void debug_guard_log_verify(const uint32_t *addr, size_t count,
+int debug_guard_log_verify(const uint32_t *addr, size_t count,
                             const char *island, const char *side)
 {
 	if (!ramcast_check_guards(addr, count)) {
@@ -15,14 +15,15 @@ void debug_guard_log_verify(const uint32_t *addr, size_t count,
 		                "GUARD CORRUPTED: island '%s' %s side (addr=%p, count=%zu)",
 		                island ? island : "?", side ? side : "?",
 		                (void *)addr, count);
+		return 0;
 	}
+	return 1;
 }
 
 int ramcast_debug_guard_verify(const uint32_t *addr, size_t count,
                                const char *island, const char *side)
 {
-	debug_guard_log_verify(addr, count, island, side);
-	return 1;
+	return debug_guard_log_verify(addr, count, island, side);
 }
 
 /* fill patterns */
