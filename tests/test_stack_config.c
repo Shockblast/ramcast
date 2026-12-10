@@ -41,6 +41,8 @@ int main() {
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_stack_config");
 	screen_halt();
+#elif defined(PLATFORM_LINUX)
+	return 0;
 #else
 	while(1);
 #endif

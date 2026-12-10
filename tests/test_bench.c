@@ -31,7 +31,7 @@ void benchmark_transfer(size_t size) {
 		standard_ns += (RAMCAST_GETTIME() - start);
 	}
 	uint64_t avg_standard = standard_ns / BENCH_ITERATIONS;
-	printf("  Standard memcpy  (avg): %llu ns\n", avg_standard);
+	printf("  Standard memcpy  (avg): %llu ns\n", (unsigned long long)avg_standard);
 	
 	/* 2. ramcast Mem_Copy (with libfastmem if enabled) */
 	uint64_t ramcast_ns = 0;
@@ -41,7 +41,7 @@ void benchmark_transfer(size_t size) {
 		ramcast_ns += (RAMCAST_GETTIME() - start);
 	}
 	uint64_t avg_ramcast = ramcast_ns / BENCH_ITERATIONS;
-	printf("  ramcast Mem_Copy (avg): %llu ns\n", avg_ramcast);
+	printf("  ramcast Mem_Copy (avg): %llu ns\n", (unsigned long long)avg_ramcast);
 	
 	/* Calculate improvement */
 	if (avg_ramcast > 0) {
@@ -74,6 +74,8 @@ int main() {
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_bench");
 	screen_halt();
+#elif defined(PLATFORM_LINUX)
+	return 0;
 #else
 	while(1);
 #endif

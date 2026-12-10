@@ -36,7 +36,7 @@ ifdef KOS_BASE
   KOS_AVAILABLE := 1
 else
   ifneq ($(MAKECMDGOALS),)
-    NON_KOS_GOALS := pc pc32 wrap_pc wrap_pc32 test test_pc test_pc32 test_wrap_pc demo_pc demo_pc32 \
+    NON_KOS_GOALS := pc pc32 wrap_pc wrap_pc32 test test_pc test_pc32 test_asan_pc test_wrap_pc demo_pc demo_pc32 \
                      debug_pc debug_pc32 test_debug_pc test_debug_pc32 demo_debug_pc \
                      install_dreamcast install_linux install_linux32 \
                      uninstall_dreamcast uninstall_linux uninstall_linux32 \
@@ -427,18 +427,18 @@ PC_TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/linux/%_pc,$(PC_TEST_SRCS))
 
 test_pc: $(TARGET_PC) $(PC_TEST_BINS)
 	@echo "====> Running PC tests..."
-	$(Q)for bin in $(PC_TEST_BINS); do \
+	$(Q)fail=0; for bin in $(PC_TEST_BINS); do \
 		echo "  [RUN] $$bin"; \
 		timeout 5 stdbuf -oL -eL "$$bin" 2>&1; \
 		rc=$$?; \
 		if [ $$rc -eq 124 ]; then \
-			echo "  [PASS] $$bin (infinite loop = test complete)"; \
+			echo "  [FAIL] $$bin (timeout: PC tests must exit)"; fail=1; \
 		elif [ $$rc -eq 0 ]; then \
 			echo "  [PASS] $$bin"; \
 		else \
-			echo "  [FAIL] $$bin (exit $$rc)"; \
+			echo "  [FAIL] $$bin (exit $$rc)"; fail=1; \
 		fi; \
-	done
+	done; exit $$fail
 
 $(BIN_DIR)/linux/%_pc: tests/%.c $(TARGET_PC)
 	$(call print_cmd,CC[PC_TEST],$<)
@@ -452,23 +452,54 @@ PC32_TEST_BINS := $(patsubst tests/%.c,$(BIN_DIR)/linux32/%_pc32,$(PC_TEST_SRCS)
 
 test_pc32: $(TARGET_PC32) $(PC32_TEST_BINS)
 	@echo "====> Running PC 32-bit tests..."
-	$(Q)for bin in $(PC32_TEST_BINS); do \
+	$(Q)fail=0; for bin in $(PC32_TEST_BINS); do \
 		echo "  [RUN] $$bin"; \
 		timeout 5 stdbuf -oL -eL "$$bin" 2>&1; \
 		rc=$$?; \
 		if [ $$rc -eq 124 ]; then \
-			echo "  [PASS] $$bin (infinite loop = test complete)"; \
+			echo "  [FAIL] $$bin (timeout: PC tests must exit)"; fail=1; \
 		elif [ $$rc -eq 0 ]; then \
 			echo "  [PASS] $$bin"; \
 		else \
-			echo "  [FAIL] $$bin (exit $$rc)"; \
+			echo "  [FAIL] $$bin (exit $$rc)"; fail=1; \
 		fi; \
-	done
+	done; exit $$fail
 
 $(BIN_DIR)/linux32/%_pc32: tests/%.c $(TARGET_PC32)
 	$(call print_cmd,CC[PC32_TEST],$<)
 	$(Q)mkdir -p $(dir $@)
 	$(Q)gcc $(PC32_CFLAGS) -o $@ $< $(PC32_LDFLAGS)
+
+# ------------------------------------------------------ #
+# ASan/UBSan Tests (PC, sources linked directly)          #
+# ------------------------------------------------------ #
+ASAN_LIB_SRCS := src/core.c src/island.c src/managed.c src/stats.c \
+                 src/audit.c src/buffer.c src/region.c src/debug_stubs.c \
+                 src/platform/dispatch.c src/platform/linux/mem.c \
+                 src/platform/linux/mutex.c src/platform/linux/stats.c \
+                 src/platform/linux/sq.c
+ASAN_DEBUG_SRCS := $(ASAN_LIB_SRCS) src/debug/debug.c src/debug/log.c \
+                 src/debug/canary.c src/debug/track.c src/debug/crash.c \
+                 src/debug/guard.c src/debug/snapshot.c
+ASAN_CFLAGS := -I$(INC_DIR) -DPLATFORM_LINUX -DWITH_MEM_LOGGING=0 -g -O1 \
+               -fsanitize=address,undefined -fno-sanitize-recover=all
+
+test_asan_pc:
+	@echo "====> Running ASan/UBSan PC tests..."
+	$(Q)mkdir -p $(BIN_DIR)/linux
+	$(Q)for f in $(TEST_SRCS); do \
+		n=$$(basename $$f .c); \
+		echo "  [RUN] $$n (asan)"; \
+		gcc $(ASAN_CFLAGS) -DRAMCAST_INTERNAL_KB=$(RAMCAST_INTERNAL_KB) \
+			-o $(BIN_DIR)/linux/$${n}_asan $$f $(ASAN_LIB_SRCS) -pthread || exit 1; \
+		timeout 20 $(BIN_DIR)/linux/$${n}_asan > /dev/null 2>&1 || { echo "  [FAIL] $$n (asan, exit $$?)"; exit 1; }; \
+		echo "  [PASS] $$n (asan)"; \
+	done
+	$(Q)echo "  [RUN] test_debug (asan)"
+	$(Q)gcc $(ASAN_CFLAGS) -DRAMCAST_INTERNAL_KB=512 \
+		-o $(BIN_DIR)/linux/test_debug_asan tests/test_debug.c $(ASAN_DEBUG_SRCS) -pthread || exit 1
+	$(Q)timeout 20 $(BIN_DIR)/linux/test_debug_asan > /dev/null 2>&1 || { echo "  [FAIL] test_debug (asan)"; exit 1; }
+	$(Q)echo "  [PASS] test_debug (asan)"
 
 # ------------------------------------------------------ #
 # Wrap Interceptor Test (PC, linked with --wrap)          #
@@ -495,12 +526,12 @@ test_debug_pc: $(TARGET_DEBUG_PC) $(TARGET_PC)
 	$(Q)timeout 5 stdbuf -oL -eL $(BIN_DIR)/linux/test_debug_pc 2>&1; \
 		rc=$$?; \
 		if [ $$rc -eq 124 ]; then \
-			echo "  [PASS] test_debug_pc (infinite loop = test complete)"; \
+			echo "  [FAIL] test_debug_pc (timeout: PC tests must exit)"; \
 		elif [ $$rc -eq 0 ]; then \
 			echo "  [PASS] test_debug_pc"; \
 		else \
 			echo "  [FAIL] test_debug_pc (exit $$rc)"; \
-		fi
+		fi; [ $$rc -eq 0 ]
 
 DEBUG_PC32_LDFLAGS := -m32 -Wl,--whole-archive -L$(LIB_DIR) -lramcast_debug_pc32 -Wl,--no-whole-archive -L$(LIB_DIR) -lramcast_pc32 -pthread
 
@@ -512,12 +543,12 @@ test_debug_pc32: $(TARGET_DEBUG_PC32) $(TARGET_PC32)
 	$(Q)timeout 5 stdbuf -oL -eL $(BIN_DIR)/linux32/test_debug_pc32 2>&1; \
 		rc=$$?; \
 		if [ $$rc -eq 124 ]; then \
-			echo "  [PASS] test_debug_pc32 (infinite loop = test complete)"; \
+			echo "  [FAIL] test_debug_pc32 (timeout: PC tests must exit)"; \
 		elif [ $$rc -eq 0 ]; then \
 			echo "  [PASS] test_debug_pc32"; \
 		else \
 			echo "  [FAIL] test_debug_pc32 (exit $$rc)"; \
-		fi
+		fi; [ $$rc -eq 0 ]
 
 # ------------------------------------------------------ #
 # PC Demo                                                 #
@@ -713,4 +744,4 @@ cleanall: clean
 # line. Without these, header-only changes (e.g. tests/dreamcast/screen.h)
 # silently skip recompiling dependents (stale binaries on the SD card).
 
-.PHONY: all pc pc32 wrap_pc wrap_pc32 test test-bin test_pc test_pc32 test_wrap_pc example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_all check config clean cleanall debug_pc debug_pc32 debug_dc test_debug_pc test_debug_pc32
+.PHONY: all pc pc32 wrap_pc wrap_pc32 test test-bin test_pc test_pc32 test_asan_pc test_wrap_pc example demo_pc demo_pc32 install install_dreamcast install_linux install_linux32 install_all uninstall uninstall_dreamcast uninstall_linux uninstall_linux32 uninstall_all check config clean cleanall debug_pc debug_pc32 debug_dc test_debug_pc test_debug_pc32

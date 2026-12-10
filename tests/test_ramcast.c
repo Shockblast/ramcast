@@ -1,6 +1,10 @@
 #include <stdio.h>
 #include <assert.h>
 #include <string.h>
+#include <stdint.h>
+#ifdef PLATFORM_LINUX
+#include <sys/mman.h>
+#endif
 #include <ramcast/ramcast.h>
 
 #ifdef PLATFORM_DREAMCAST
@@ -58,6 +62,35 @@ void test_managed_heap() {
 	printf("  OK\n");
 }
 
+/* Regression (FIX-01): Mem_BlockSize/Mem_Realloc must not dereference
+ * ptr-32 for pointers that are not managed-heap blocks. A foreign
+ * pointer at a page boundary has no readable header at ptr-32. */
+void test_foreign_ptr() {
+	printf("Testing foreign/island pointers to BlockSize/Realloc...\n");
+#ifdef PLATFORM_LINUX
+	char *base = mmap(NULL, 8192, PROT_READ|PROT_WRITE,
+	                  MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+	assert(base != MAP_FAILED);
+	strcpy(base, "foreign");
+	assert(Mem_BlockSize(base) == 0);
+	assert(Mem_Realloc(base, 1024) == NULL);
+	munmap(base, 8192);
+#endif
+	/* Island pointer: no per-block header, must be a clean 0/NULL. */
+	mem_island_t isl = Mem_CreateIsland("ForeignIsl", 4096, 300, ISL_STATIC);
+	void *ip = Mem_IslandAlloc(isl, 128);
+	assert(ip != NULL);
+	assert(Mem_BlockSize(ip) == 0);
+	assert(Mem_Realloc(ip, 256) == NULL);
+
+	/* Realloc of a freed block must not resurrect it. */
+	void *fp = Mem_Alloc(64);
+	assert(fp != NULL);
+	Mem_Free(fp);
+	assert(Mem_Realloc(fp, 16) == NULL);
+	printf("  OK\n");
+}
+
 void test_guards() {
 	printf("Testing Guards...\n");
 	mem_island_t island = Mem_CreateIsland("GuardTest", 1024, 200, ISL_STATIC);
@@ -87,6 +120,7 @@ int main() {
 	test_initialization();
 	test_islands();
 	test_managed_heap();
+	test_foreign_ptr();
 	test_guards();
 	
 	printf("======================================\n");
@@ -96,6 +130,8 @@ int main() {
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_ramcast");
 	screen_halt();
+#elif defined(PLATFORM_LINUX)
+	return 0;
 #else
 	while(1);
 #endif

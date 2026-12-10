@@ -55,23 +55,76 @@ static int test_canary_enabled(void) {
 }
 
 static int test_canary_overflow_detection(void) {
-	/* Alloc, overflow the buffer, verify canary catches it on free.
-	   This test deliberately overflows. Mem_Free should abort via ramcast_debug_panic,
-	   so we don't call Mem_Free directly. Instead, call Mem_VerifyCanaries directly. */
-
+	/* Alloc 32: with the debug canary the block is 64 bytes and the
+	   canary sits at offset Mem_BlockSize(p) (=60). Writing the full
+	   64-byte block overwrites it; Mem_VerifyCanaries must report 1.
+	   Then restore the canary so Mem_Free does not panic. */
 	void *p = Mem_Alloc(32);
 	assert(p != NULL);
 
-	/* Write within bounds on the whole block */
 	memset(p, 0xAA, 32);
+	assert(Mem_VerifyCanaries("test_canary_ok") == 0);
 
-	/* Verify canary is intact */
-	int ok = Mem_VerifyCanaries("test_canary_ok");
-	assert(ok == 0);
+	memset(p, 0xBB, 64); /* deliberate overflow into the canary */
+	assert(Mem_VerifyCanaries("test_canary_dead") == 1);
 
-	Mem_DebugCheck();
+	uint32_t canary = RAMCAST_CANARY_VALUE;
+	memcpy((uint8_t *)p + Mem_BlockSize(p), &canary, sizeof(canary));
+	assert(Mem_VerifyCanaries("test_canary_restored") == 0);
 
 	Mem_Free(p);
+	return 1;
+}
+
+/* Regression (FIX-03): writing the FULL declared size of a buffer
+ * (STATIC and DYNAMIC) is legal use and must not trip the canary on
+ * destroy. The canary belongs outside the user payload. */
+static int test_buffer_canary_full_write(void) {
+	ramcast_island_t isl = Mem_CreateIsland("CanaryBuf", 64 * 1024, 43, ISL_STATIC);
+	assert(isl != NULL);
+
+	ramcast_buffer_t sbuf = Mem_BufferCreate(isl, "static100", 100, 1);
+	assert(sbuf != NULL);
+	memset(Mem_BufferData(sbuf), 0xAB, 100);
+	Mem_BufferDestroy(sbuf); /* must not panic */
+
+	ramcast_buffer_t dbuf = Mem_BufferCreateDynamic("dyn64", 64, 512, 7);
+	assert(dbuf != NULL);
+	memset(Mem_BufferData(dbuf), 0xCD, 64);
+	Mem_BufferDestroy(dbuf); /* must not panic */
+	return 1;
+}
+
+static char leak_capture[16384];
+static size_t leak_capture_len = 0;
+static void capture_log_cb(int level, const char *msg) {
+	(void)level;
+	if (!msg) return;
+	size_t n = strlen(msg);
+	if (leak_capture_len + n >= sizeof(leak_capture)) return;
+	memcpy(leak_capture + leak_capture_len, msg, n);
+	leak_capture_len += n;
+	leak_capture[leak_capture_len] = '\0';
+}
+
+/* The leak report must actually detect a deliberate leak and go
+ * quiet after the block is freed (requires a working tracker). */
+static int test_leak_report_detects(void) {
+	Mem_SetDebugCallback(capture_log_cb);
+
+	void *leak = Mem_Alloc(64);
+	assert(leak != NULL);
+
+	leak_capture_len = 0; leak_capture[0] = '\0';
+	Mem_DebugLeakReport();
+	assert(strstr(leak_capture, "LEAK") != NULL);
+
+	Mem_Free(leak);
+	leak_capture_len = 0; leak_capture[0] = '\0';
+	Mem_DebugLeakReport();
+	assert(strstr(leak_capture, "LEAK #") == NULL);
+
+	Mem_SetDebugCallback(NULL);
 	return 1;
 }
 
@@ -115,20 +168,22 @@ static int test_fill_patterns(void) {
 	void *p = Mem_Alloc(64);
 	assert(p != NULL);
 
-	memset(p, 0x99, 64);
+	/* Fresh allocations are stamped 0xCD. */
+	uint32_t v;
+	memcpy(&v, p, sizeof(v));
+	assert(v == 0xCDCDCDCDu);
 
+	memset(p, 0x99, 64);
 	Mem_Free(p);
 
-	/* After free, the memory should be filled with 0xFA (0xFAFAFAFA pattern).
-	   Since we can't easily read freed memory, we trust the debug lib.
-	   But we can check by allocating again and verifying it's 0xFA until we overwrite. */
+	/* Reading freed memory here is deliberate: verify the 0xFA
+	   poison the debug companion stamps on free. */
+	memcpy(&v, p, sizeof(v));
+	assert(v == 0xFAFAFAFAu);
 
 	/* Allocate the same size again - might get the same block back */
 	void *p2 = Mem_Alloc(64);
 	assert(p2 != NULL);
-
-	/* First allocation gets 0xCD fill pattern on init. But reused block
-	   was freed then re-allocated, so it's 0xFA filled. Either way, good. */
 	Mem_Free(p2);
 
 	return 1;
@@ -143,8 +198,8 @@ static int test_stats_with_debug(void) {
 	            st.managed_used, st.managed_free, st.fragmentation_score);
 
 	assert(st.total_ram > 0);
-	assert(st.total_used >= 0);
-	assert(st.managed_used >= 0);
+	assert(st.managed_used <= st.total_ram);
+	assert(st.total_used <= st.total_ram);
 
 	Mem_DebugCheck();
 
@@ -188,6 +243,10 @@ int main(void) {
 	RAMCAST_LOG("3. test_canary_overflow_detection...\n");
 	assert(test_canary_overflow_detection());
 	RAMCAST_LOG("   PASSED\n");
+	assert(test_buffer_canary_full_write());
+	RAMCAST_LOG("   PASSED\n");
+	assert(test_leak_report_detects());
+	RAMCAST_LOG("   PASSED\n");
 
 	RAMCAST_LOG("4. test_guard_verification...\n");
 	assert(test_guard_verification());
@@ -217,7 +276,9 @@ int main(void) {
 
 	RAMCAST_LOG("\n=== ALL DEBUG TESTS PASSED ===\n");
 
-	while(1);
-
+#ifdef PLATFORM_LINUX
 	return 0;
+#else
+	while(1);
+#endif
 }

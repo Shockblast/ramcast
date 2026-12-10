@@ -73,7 +73,7 @@ src/
     track.c              → alloc/free tracking (8192-bucket hash table)
     crash.c              → post-mortem crash dump
     guard.c              → island guard verification
-    snapshot.c           → Mem_DebugSnapshot: binary core dump (PC)
+    snapshot.c           → Mem_DebugSnapshot: binary metadata snapshot (PC)
   platform/
     dispatch.c           → platform_mem_* routing → dc_* or linux_* (#ifdef PLATFORM_*)
     dreamcast/           → sbrk, IRQ lock, SQ hardware, SH-4 asm
@@ -229,7 +229,7 @@ Available stubs (all `__attribute__((weak))`):
 1. `Mem_Init` → `ramcast_debug_lifecycle_init()` → initializes tracker, log, etc.
 2. Each `Mem_Alloc`/`Mem_AllocTagged` → `ramcast_debug_track_alloc()` + `ramcast_debug_fill_init()` + `ramcast_debug_canary_set()`
 3. Each `Mem_Free` → `ramcast_debug_canary_verify()` + `ramcast_debug_fill_dead()` + `ramcast_debug_track_free()`
-4. At program end → `ramcast_debug_lifecycle_shutdown()` → automatic leak dump
+4. At program end → `ramcast_debug_lifecycle_shutdown()` → leak dump. On Linux this is registered via `atexit()` at init; on Dreamcast call it explicitly before exit if you want the dump.
 
 ## Testing
 
@@ -245,7 +245,8 @@ Available stubs (all `__attribute__((weak))`):
 
 **Test verdicts:**
 - Exit code 0 = pass
-- Exit code 124 (5s timeout) = pass (for tests with an infinite loop on DC)
+- Exit code 0 = pass (PC tests return from `main` on Linux; on DC they hold the verdict on screen)
+- On PC builds a timeout (124) is a **FAIL** (a hang is a hang) — the Makefile enforces this
 - Any other exit code = fail
 
 **Run tests:** `make test_pc` (64-bit PC), `make test_debug_pc` (debug companion)

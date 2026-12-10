@@ -356,6 +356,141 @@ static void test_tags_preserved(void)
 	PASS();
 }
 
+/* Regression (FIX-02): after ClearIsland the stale handle must be
+ * fully invalidated through the public accessors, not just through
+ * First/Next enumeration, and must not alias a new buffer that
+ * reuses the same bump slot. */
+static void test_epoch_stale_handle(void)
+{
+	TEST("Epoch invalidates stale handle accessors");
+
+	ensure_heap();
+
+	ramcast_island_t isl = Mem_CreateIsland("EpochIsl",
+		RAMCAST_MB(1), 100, RAMCAST_ISL_STATIC);
+	CHECK(isl != NULL, "CreateIsland failed");
+
+	ramcast_buffer_t buf = Mem_BufferCreate(isl, "temp", 4096, 1);
+	CHECK(buf != NULL, "Create failed");
+
+	Mem_ClearIsland(isl);
+	CHECK(Mem_BufferData(buf) == NULL, "Stale handle still returns data");
+	CHECK(Mem_BufferName(buf) == NULL, "Stale handle still returns name");
+	CHECK(Mem_BufferSize(buf) == 0, "Stale handle still returns size");
+
+	ramcast_buffer_t b2 = Mem_BufferCreate(isl, "new", 4096, 2);
+	CHECK(b2 != NULL, "Recreate failed");
+	/* Handles are raw pointers into bump memory: once the slot is
+	 * reused the old handle and the new buffer are literally the
+	 * same address and cannot be distinguished. The contract is
+	 * that handles must not be touched after Clear at all; the
+	 * epoch check above covers the window before reuse. */
+	CHECK(b2 == buf, "Expected bump slot reuse for this regression");
+	CHECK(strcmp(Mem_BufferName(b2), "new") == 0, "New buffer broken");
+
+	PASS();
+}
+
+/* Regression (FIX-06): destroying the FIRST buffer must not break
+ * enumeration of the remaining ones. */
+static void test_destroy_first_enumeration(void)
+{
+	TEST("Destroy first buffer keeps enumeration");
+
+	ensure_heap();
+
+	ramcast_island_t isl = Mem_CreateIsland("DFirstIsl",
+		RAMCAST_MB(1), 100, RAMCAST_ISL_STATIC);
+	CHECK(isl != NULL, "CreateIsland failed");
+
+	ramcast_buffer_t a = Mem_BufferCreate(isl, "a", 128, 1);
+	ramcast_buffer_t b = Mem_BufferCreate(isl, "b", 128, 2);
+	ramcast_buffer_t c = Mem_BufferCreate(isl, "c", 128, 3);
+	CHECK(a && b && c, "Create failed");
+
+	Mem_BufferDestroy(a);
+	CHECK(Mem_BufferFirst(isl) == b, "First should be b after destroying a");
+	CHECK(Mem_BufferNext(b) == c, "Next(b) should be c");
+	CHECK(Mem_BufferNext(c) == NULL, "Next(c) should be NULL");
+	CHECK(Mem_BufferCount(isl) == 2, "Count should be 2");
+	CHECK(Mem_BufferFind(isl, "c") == c, "Find(c) failed");
+
+	PASS();
+}
+
+/* Regression (FIX-06/07): plain island bump allocations before the
+ * first buffer must not break buffer enumeration. */
+static void test_mix_island_alloc(void)
+{
+	TEST("IslandAlloc before BufferCreate");
+
+	ensure_heap();
+
+	ramcast_island_t isl = Mem_CreateIsland("MixIsl",
+		RAMCAST_MB(1), 100, RAMCAST_ISL_STATIC);
+	CHECK(isl != NULL, "CreateIsland failed");
+
+	void *raw = Mem_IslandAlloc(isl, 64);
+	CHECK(raw != NULL, "IslandAlloc failed");
+
+	ramcast_buffer_t buf = Mem_BufferCreate(isl, "buf", 128, 1);
+	CHECK(buf != NULL, "BufferCreate failed");
+	CHECK(Mem_BufferFirst(isl) == buf, "First should find the buffer");
+	CHECK(Mem_BufferCount(isl) == 1, "Count should be 1");
+	CHECK(Mem_BufferFind(isl, "buf") == buf, "Find failed");
+
+	PASS();
+}
+
+/* Regression (FIX-05): creating/destroying dynamic buffers must
+ * recycle the Internal Island header instead of leaking it. */
+static void test_dynamic_recycle_loop(void)
+{
+	TEST("Dynamic create/destroy recycles header");
+
+	ensure_heap();
+
+	for (int i = 0; i < 600; i++) {
+		ramcast_buffer_t buf = Mem_BufferCreateDynamic("loop", 32, 64, 1);
+		CHECK(buf != NULL, "CreateDynamic exhausted Internal Island");
+		Mem_BufferDestroy(buf);
+	}
+
+	PASS();
+}
+
+/* Regression (FIX-05/08): region nodes recycle, and Next filters by
+ * island like First does. */
+static void test_region_recycle_and_next(void)
+{
+	TEST("Region recycle + Next island filter");
+
+	ensure_heap();
+
+	ramcast_island_t isl1 = Mem_CreateIsland("RegIsl1",
+		RAMCAST_MB(1), 100, RAMCAST_ISL_STATIC);
+	ramcast_island_t isl2 = Mem_CreateIsland("RegIsl2",
+		RAMCAST_MB(1), 101, RAMCAST_ISL_STATIC);
+	CHECK(isl1 && isl2, "CreateIsland failed");
+
+	ramcast_region_t r1 = Mem_RegionCreate(isl1, "r1", isl1->base, 4096, 1);
+	ramcast_region_t r2 = Mem_RegionCreate(isl2, "r2", isl2->base, 4096, 2);
+	ramcast_region_t r3 = Mem_RegionCreate(isl1, "r3", isl1->base + 8192, 4096, 3);
+	CHECK(r1 && r2 && r3, "RegionCreate failed");
+	CHECK(Mem_RegionFirst(isl1) == r3, "First(isl1) should be newest r3");
+	CHECK(Mem_RegionNext(r3) == r1, "Next(r3) should skip isl2 and reach r1");
+	CHECK(Mem_RegionNext(r1) == NULL, "Next(r1) should be NULL within isl1");
+	CHECK(Mem_RegionFirst(isl2) == r2, "First(isl2) should be r2");
+
+	for (int i = 0; i < 400; i++) {
+		ramcast_region_t r = Mem_RegionCreate(isl1, "loop", isl1->base, 64, 1);
+		CHECK(r != NULL, "RegionCreate exhausted Internal Island");
+		Mem_RegionDestroy(r);
+	}
+
+	PASS();
+}
+
 int main(void)
 {
 #ifdef PLATFORM_DREAMCAST
@@ -375,6 +510,11 @@ int main(void)
 	test_dynamic_create_destroy();
 	test_dynamic_resize();
 	test_tags_preserved();
+	test_epoch_stale_handle();
+	test_destroy_first_enumeration();
+	test_mix_island_alloc();
+	test_dynamic_recycle_loop();
+	test_region_recycle_and_next();
 
 	printf("\n===== RESULTS: %d/%d passed =====\n", tests_passed, tests_run);
 

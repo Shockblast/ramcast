@@ -248,6 +248,8 @@ int main(void) {
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(failures == 0, "test_sq_unaligned");
 	screen_halt();
+#elif defined(PLATFORM_LINUX)
+	return failures ? 1 : 0;
 #else
 	while(1);
 #endif
