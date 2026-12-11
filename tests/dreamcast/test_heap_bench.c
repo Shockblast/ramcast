@@ -483,7 +483,7 @@ int main(void)
 #ifdef RAMCAST_FIRST_FIT
 	blog("=== heap bench: FIRST-FIT (from head) ===\n");
 #else
-	blog("=== heap bench: NEXT-FIT (roving cursor) ===\n");
+	blog("=== heap bench: NEXT-FIT hybrid (best-fit >16KB) ===\n");
 #endif
 	blog("heap=%uKB pool=%uKB (integer ns/op, alloc+free)\n",
 	     (unsigned int)(HEAP_BYTES / 1024),

@@ -30,17 +30,27 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 
 	size = RAMCAST_ALIGN_32(size);
 	
-	/* Managed Allocator search.
-	 * Default: next-fit — the search starts at a roving cursor
-	 * (where the previous alloc stopped) and wraps once: same
-	 * first suitable block relative to the cursor, but steady-state
-	 * churn no longer rescans the densely-allocated low addresses
-	 * on every alloc. On real SH-4 hardware this measured 5-330x
-	 * faster than first-fit in fragmented/churn patterns (see
-	 * tests/dreamcast/test_heap_bench.c). Define RAMCAST_FIRST_FIT
-	 * to select the legacy head-first search instead.
-	 * The cursor is revalidated here and adjusted on coalesce in
-	 * ramcast_free_locked, because merging removes block headers. */
+	/* Managed Allocator search (hybrid, default).
+	 *
+	 * Pure next-fit (roving cursor) measured 5-330x faster than
+	 * first-fit on SH-4 in churn patterns (test_heap_bench.c), but
+	 * it scatters allocations across the whole heap and shatters
+	 * free space: after sustained churn no large block remains
+	 * allocatable despite megabytes free (external fragmentation
+	 * score 99/100 vs 3-5 for first-fit). So:
+	 *   - Requests > 16 KB: best-fit full scan (smallest sufficient
+	 *     hole; large allocs are rare, so the scan cost is fine,
+	 *     and tightest-fit preserves large contiguous space).
+	 *   - Small requests: next-fit from the cursor, but pass 1 only
+	 *     looks at a 256-block window and only accepts holes no
+	 *     larger than max(4x request, 32 KB) — small allocations
+	 *     nibble small holes instead of splitting the big ones.
+	 *     Pass 2 (miss in window) accepts any sufficient block
+	 *     from the cursor with one wrap.
+	 * RAMCAST_FIRST_FIT selects the legacy head-first search for
+	 * everything. The cursor is revalidated here and adjusted on
+	 * coalesce in ramcast_free_locked, because merging removes
+	 * block headers. */
 	ramcast_block_t *best = NULL;
 #if !defined(RAMCAST_FIRST_FIT)
 	{
@@ -54,18 +64,75 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 			start = cur;
 		ramcast_alloc_cursor = start;
 
-		for (int pass = 0; pass < 2 && !best; pass++) {
-			ramcast_block_t *curr = (pass == 0) ? start : ramcast_fast_head;
-			while (curr && (pass == 0 || curr != start)) {
+		if (size > RAMCAST_KB(16)) {
+			/* Large request: best-fit over the whole heap. */
+			size_t best_size = (size_t)-1;
+			ramcast_block_t *curr = ramcast_fast_head;
+			while (curr) {
 				if (curr->next) ram_pref(curr->next);
 				if (RAMCAST_UNLIKELY(curr->magic != RAMCAST_BLOCK_MAGIC)) {
 					RAMCAST_ERROR(1, "Mem_Alloc: Heap Corruption at %p!\n", curr);
 				}
-				if (curr->free && curr->size >= size) {
+				if (curr->free && curr->size >= size &&
+				    curr->size < best_size) {
 					best = curr;
-					break;
+					best_size = curr->size;
+					if (best_size == size)
+						break;
 				}
 				curr = curr->next;
+			}
+		} else {
+			/* Small request: windowed next-fit (pass 1, size
+			 * capped so big holes survive), then any-fit
+			 * next-fit (pass 2). */
+			size_t cap = size * 4;
+			if (cap < RAMCAST_KB(32))
+				cap = RAMCAST_KB(32);
+
+			/* Pass 1 in two segments: 256 blocks forward from
+			 * the cursor (no wrap — wrapping made same-slot
+			 * churn ping-pong between head hole and tail
+			 * remainder, 7.6 us/op measured), then 256 blocks
+			 * from the head. The head segment keeps low
+			 * capped holes filled (preserving the big tail
+			 * remainder, which is what bounded fragmentation
+			 * in the wrapping variant) and makes head-slot
+			 * churn sticky. Pass 2 below accepts any fit. */
+			for (int seg = 0; seg < 2 && !best; seg++) {
+				if (seg == 1 && start == ramcast_fast_head)
+					break; /* already covered */
+				ramcast_block_t *curr = seg == 0 ? start : ramcast_fast_head;
+				int window = 256;
+				while (curr && window-- > 0) {
+					if (curr->next) ram_pref(curr->next);
+					if (RAMCAST_UNLIKELY(curr->magic != RAMCAST_BLOCK_MAGIC)) {
+						RAMCAST_ERROR(1, "Mem_Alloc: Heap Corruption at %p!\n", curr);
+					}
+					if (curr->free && curr->size >= size &&
+					    curr->size <= cap) {
+						best = curr;
+						break;
+					}
+					curr = curr->next;
+				}
+			}
+
+			if (!best) {
+				ramcast_block_t *curr = start;
+				while (curr) {
+					if (curr->next) ram_pref(curr->next);
+					if (RAMCAST_UNLIKELY(curr->magic != RAMCAST_BLOCK_MAGIC)) {
+						RAMCAST_ERROR(1, "Mem_Alloc: Heap Corruption at %p!\n", curr);
+					}
+					if (curr->free && curr->size >= size) {
+						best = curr;
+						break;
+					}
+					curr = curr->next ? curr->next : ramcast_fast_head;
+					if (curr == start)
+						break;
+				}
 			}
 		}
 	}
