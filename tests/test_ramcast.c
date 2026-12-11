@@ -20,6 +20,7 @@ void test_initialization() {
 	assert(p != NULL);
 	Mem_GetStats(&st);
 	assert(st.total_used > 0);
+	assert(st.largest_free_block > 0);
 	
 	printf("  OK (Usage: %zu bytes)\n", st.total_used);
 	

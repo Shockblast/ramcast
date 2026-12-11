@@ -21,6 +21,7 @@ typedef struct {
 	size_t managed_free;
 	size_t total_reserved; /* pool carved into islands (floor offset) */
 	int    fragmentation_score; /* 0 (none) .. 100 (worst) */
+	size_t largest_free_block; /* largest free managed-heap block */
 } MemStats;
 
 void Mem_Init(const MemConfig *config);

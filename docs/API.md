@@ -301,6 +301,9 @@ managed blocks); `total_reserved` is pool carved into islands
 (headers, guards and unused island space included); `total_free` is
 pool still available to carve new islands. Reserved-but-unused island
 space is neither, so `total_used + total_free != total_ram`.
+`largest_free_block` is the largest single free managed-heap block
+(compare against `managed_free` to judge external fragmentation
+alongside `fragmentation_score`).
 
 ### `void Mem_GetStats(MemStats *stats)`
 ### `void Mem_GetTagStats(MemStats *stats, int tag)`

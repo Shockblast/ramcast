@@ -103,6 +103,7 @@ RAMCAST_ATTR_COLD void Mem_GetStats(MemStats *stats) {
 			}
 			block = block->next;
 		}
+		stats->largest_free_block = largest_free;
 		if (total_free > 0 && largest_free > 0)
 			stats->fragmentation_score = (int)((1.0f - (float)largest_free / (float)total_free) * 100.0f);
 	}
