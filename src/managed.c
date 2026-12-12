@@ -30,7 +30,8 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 
 	size = RAMCAST_ALIGN_32(size);
 	
-	/* Managed Allocator search (hybrid, default).
+	/* Managed Allocator search (first-fit default; hybrid under
+	 * RAMCAST_NEXT_FIT).
 	 *
 	 * Pure next-fit (roving cursor) measured 5-330x faster than
 	 * first-fit on SH-4 in churn patterns (test_heap_bench.c), but
@@ -47,12 +48,18 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	 *     nibble small holes instead of splitting the big ones.
 	 *     Pass 2 (miss in window) accepts any sufficient block
 	 *     from the cursor with one wrap.
-	 * RAMCAST_FIRST_FIT selects the legacy head-first search for
-	 * everything. The cursor is revalidated here and adjusted on
+	 * Default is the legacy head-first search (first-fit):
+	 * deterministic packing from the head, large contiguous tail --
+	 * what long-running workloads tuned on small heaps (Makroncast
+	 * DC: 2.5 MB managed heap under precache churn) depend on for
+	 * transient allocs/realloc growths. RAMCAST_NEXT_FIT opts into
+	 * the hybrid roving-cursor search above (faster on synthetic
+	 * churn patterns, but spreads allocations and fragments the
+	 * tail). The cursor is revalidated here and adjusted on
 	 * coalesce in ramcast_free_locked, because merging removes
 	 * block headers. */
 	ramcast_block_t *best = NULL;
-#if !defined(RAMCAST_FIRST_FIT)
+#if defined(RAMCAST_NEXT_FIT)
 	{
 		ramcast_block_t *start = ramcast_fast_head;
 		ramcast_block_t *cur = ramcast_alloc_cursor;
@@ -188,7 +195,7 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 		best->size = size;
 	}
 
-#if !defined(RAMCAST_FIRST_FIT)
+#if defined(RAMCAST_NEXT_FIT)
 	/* Resume the next search just past this block (wrap at the end). */
 	ramcast_alloc_cursor = best->next ? best->next : ramcast_fast_head;
 #endif
@@ -369,7 +376,7 @@ bool ramcast_free_locked(void *ptr) {
 
 	/* Coalesce */
 	if (block->next && block->next->free) {
-#if !defined(RAMCAST_FIRST_FIT)
+#if defined(RAMCAST_NEXT_FIT)
 		/* The next header disappears into this block. */
 		if (ramcast_alloc_cursor == block->next)
 			ramcast_alloc_cursor = block;
@@ -379,7 +386,7 @@ bool ramcast_free_locked(void *ptr) {
 		if (block->next) block->next->prev = block;
 	}
 	if (block->prev && block->prev->free) {
-#if !defined(RAMCAST_FIRST_FIT)
+#if defined(RAMCAST_NEXT_FIT)
 		/* This header disappears into prev. */
 		if (ramcast_alloc_cursor == block)
 			ramcast_alloc_cursor = block->prev;
