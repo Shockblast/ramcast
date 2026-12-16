@@ -208,7 +208,13 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	ramcast_debug_fill_init(ptr, best->size);
 	ramcast_debug_canary_set(ptr, best->size);
 	ramcast_debug_track_alloc(ptr, best->size, tag, __FILE__, __LINE__);
-	
+
+	/* Must release the recursive lock on every success path too: on DC
+	 * RAMCAST_LOCK masks IRQs and bumps the global depth, so a missing
+	 * unlock leaves the calling thread with IRQs disabled and breaks the
+	 * allocator lock for every other thread (music I/O thread, etc.). */
+	MANAGED_UNLOCK();
+
 	return ptr;
 }
 
