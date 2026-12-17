@@ -97,7 +97,7 @@ Commands:
 
 Options:
   --debug          Build with debug symbols
-  --internal-kb N  Internal universe size in KB (base builds: 32;
+  --internal-kb N  Internal universe size in KB (base builds: 8;
                    pc/debug commands default to 512 for the tracker).
                    Forces a clean rebuild of the affected objects so
                    the new value always takes effect.

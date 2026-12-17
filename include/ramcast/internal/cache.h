@@ -63,7 +63,11 @@ static RAMCAST_INLINE void ramcast_mem_zero_fast(void *dest, size_t size) {
 }
 
 static RAMCAST_INLINE void ramcast_mem_copy_fast(void *dest, const void *src, size_t size) {
+#if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
+	shz_memcpy(dest, src, size);
+#else
 	memcpy(dest, src, size);
+#endif
 }
 
 #endif /* RAMCAST_INTERNAL_CACHE_H */

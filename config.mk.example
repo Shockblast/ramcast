@@ -26,14 +26,15 @@ WITH_MEM_LOGGING := no
 # Internal universe size in KB (buffer headers + debug alloc tracker).
 # Carved from the top of the audited pool on every Mem_Init, release too
 # (DYNAMIC buffer headers live here even without debug).
-# Default 32 KB is plenty for release; raise to 512+ for full
-# debug-companion sessions: the alloc tracker alone needs ~320 KB on
-# PC64 (~192 KB on Dreamcast). With a smaller island the tracker
-# adapts to fewer buckets and warns; it never silently appears empty.
+# Default 8 KB is plenty for release (~3 KB used by buffer headers);
+# raise to 512+ for full debug-companion sessions: the alloc tracker
+# alone needs ~320 KB on PC64 (~192 KB on Dreamcast). With a smaller
+# island the tracker adapts to fewer buckets and warns; it never
+# silently appears empty.
 # NOTE: changing this value requires a clean rebuild of the base lib
 # (make does not track flag changes); ./ramcast handles it for its
 # pc/debug commands.
-RAMCAST_INTERNAL_KB := 32
+RAMCAST_INTERNAL_KB := 8
 
 # Debug library targets (separate companion library)
 # Build with: make debug_pc / debug_pc32 / debug_dc

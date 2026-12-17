@@ -33,12 +33,12 @@ int ramcast_dbg_flags = 0;
 size_t ramcast_stack_margin = RAMCAST_DEFAULT_STACK_MARGIN;
 
 /* Internal Island size in KB (configurable via Makefile -DRAMCAST_INTERNAL_KB,
-   default 32; use 512+ for debug-companion sessions, the alloc tracker
+   default 8; use 512+ for debug-companion sessions, the alloc tracker
    alone needs ~330 KB and disables itself with a warning if it doesn't fit).
-   Release needs < 3 KB for the ~29 buffer headers, so 32 KB leaves the
+   Release needs < 3 KB for the ~29 buffer headers, so 8 KB leaves the
    rest of the audited pool to the game (islands + managed heap). */
 #ifndef RAMCAST_INTERNAL_KB
-#define RAMCAST_INTERNAL_KB 32
+#define RAMCAST_INTERNAL_KB 8
 #endif
 
 #define RAMCAST_INTERNAL_SIZE RAMCAST_KB(RAMCAST_INTERNAL_KB)
@@ -391,8 +391,13 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 }
 
 void RAMCAST_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {
-	if (RAMCAST_UNLIKELY(!dest || !src || (size & 31) || 
-	                ((uintptr_t)dest & 31) || ((uintptr_t)src & 31))) {
+	/* On DC with SH4ZAM this is shz_memcpy32: a cached 32-byte copy,
+	 * NOT a Store Queue write. shz_memcpy32 requires 32B-aligned dest,
+	 * 8B-aligned src and 32B-multiple size; anything else falls back to
+	 * Mem_Copy (shz_memcpy on DC). VRAM/TA writes need a dedicated
+	 * shz_sq_memcpy32 path, not this routine. */
+	if (RAMCAST_UNLIKELY(!dest || !src || (size & 31) ||
+	                ((uintptr_t)dest & 31) || ((uintptr_t)src & 7))) {
 		Mem_Copy(dest, src, size);
 		return;
 	}

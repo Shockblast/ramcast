@@ -74,8 +74,11 @@ DC_TEST_SRCS := tests/dreamcast/test_sq_bench.c \
                  tests/dreamcast/test_heap_bench.c \
                 tests/dreamcast/test_screenonly.c
 
-# PC-compatible test sources (all multiplataforma tests)
-PC_TEST_SRCS := $(TEST_SRCS)
+# PC-only test sources (pthreads; not built for Dreamcast)
+PC_ONLY_TEST_SRCS := tests/test_threads.c
+
+# PC-compatible test sources (all multiplataforma tests + PC-only)
+PC_TEST_SRCS := $(TEST_SRCS) $(PC_ONLY_TEST_SRCS)
 
 # Library source files - common to all platforms
 LIB_C_OBJS_COMMON := src/core.o \
@@ -106,8 +109,10 @@ LIB_ASM_OBJS := src/platform/dreamcast/core.o
 # Build mode
 ifeq ($(BUILD),debug)
   OPT_CFLAGS := -O0 -g
+  NDEBUG_FLAG :=
 else
   OPT_CFLAGS := -O2
+  NDEBUG_FLAG := -DNDEBUG
 endif
 
 # HW variant flags
@@ -136,27 +141,31 @@ else
   MEM_LOG_FLAG := -DWITH_MEM_LOGGING=0
 endif
 
-# Internal universe size in KB (default 32 KB: release needs <3 KB for
+# Internal universe size in KB (default 8 KB: release needs <3 KB for
 # buffer headers; the rest stays with the game).
 # Old config.mk files without this var still work via the fallback below.
 # Raise to 512+ for debug-companion sessions (tracker needs ~330 KB).
 ifeq ($(origin RAMCAST_INTERNAL_KB),undefined)
-  RAMCAST_INTERNAL_KB := 32
+  RAMCAST_INTERNAL_KB := 8
 endif
 INTERNAL_FLAG := -DRAMCAST_INTERNAL_KB=$(RAMCAST_INTERNAL_KB)
 
 ALL_CFLAGS   := -I$(INC_DIR) $(KOS_CFLAGS) $(CUSTOM_CFLAGS) $(MEM_LOG_FLAG) $(INTERNAL_FLAG)
-HW_CFLAGS    := $(ALL_CFLAGS) -DPLATFORM_DREAMCAST $(HW_SQ_FLAG) $(SH4ZAM_FLAG) $(OPT_CFLAGS)
-TEST_CFLAGS  := $(HW_CFLAGS)
+HW_CFLAGS    := $(ALL_CFLAGS) -DPLATFORM_DREAMCAST $(HW_SQ_FLAG) $(SH4ZAM_FLAG) $(OPT_CFLAGS) $(NDEBUG_FLAG)
+# Tests use assert() for validation: keep assertions enabled even though
+# the release library itself is compiled with -DNDEBUG.
+TEST_CFLAGS  := $(filter-out -DNDEBUG,$(HW_CFLAGS))
 ALL_LDFLAGS  := $(KOS_LDFLAGS)
 ALL_LIBS     := $(CUSTOM_LIBS) $(KOS_LIBS)
 
 # PC compilation
-PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(INTERNAL_FLAG) $(OPT_CFLAGS) -Wall
+PC_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(INTERNAL_FLAG) $(OPT_CFLAGS) $(NDEBUG_FLAG) -Wall
+PC_TEST_CFLAGS := $(filter-out -DNDEBUG,$(PC_CFLAGS))
 PC_LDFLAGS  := -pthread -L$(LIB_DIR) -lramcast_pc
 
 # PC 32-bit compilation (x86, -m32)
-PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(INTERNAL_FLAG) $(OPT_CFLAGS) -Wall -m32
+PC32_CFLAGS   := -I$(INC_DIR) -DPLATFORM_LINUX $(MEM_LOG_FLAG) $(INTERNAL_FLAG) $(OPT_CFLAGS) $(NDEBUG_FLAG) -Wall -m32
+PC32_TEST_CFLAGS := $(filter-out -DNDEBUG,$(PC32_CFLAGS))
 PC32_LDFLAGS  := -m32 -pthread -L$(LIB_DIR) -lramcast_pc32
 
 # SH4ZAM is linked, not embedded: libsh4zam.a (kos-ports, installed into
@@ -444,7 +453,7 @@ test_pc: $(TARGET_PC) $(PC_TEST_BINS)
 $(BIN_DIR)/linux/%_pc: tests/%.c $(TARGET_PC)
 	$(call print_cmd,CC[PC_TEST],$<)
 	$(Q)mkdir -p $(dir $@)
-	$(Q)gcc $(PC_CFLAGS) -o $@ $< $(PC_LDFLAGS)
+	$(Q)gcc $(PC_TEST_CFLAGS) -o $@ $< $(PC_LDFLAGS)
 
 # ------------------------------------------------------ #
 # PC 32-bit Tests                                         #
@@ -469,7 +478,7 @@ test_pc32: $(TARGET_PC32) $(PC32_TEST_BINS)
 $(BIN_DIR)/linux32/%_pc32: tests/%.c $(TARGET_PC32)
 	$(call print_cmd,CC[PC32_TEST],$<)
 	$(Q)mkdir -p $(dir $@)
-	$(Q)gcc $(PC32_CFLAGS) -o $@ $< $(PC32_LDFLAGS)
+	$(Q)gcc $(PC32_TEST_CFLAGS) -o $@ $< $(PC32_LDFLAGS)
 
 # ------------------------------------------------------ #
 # ASan/UBSan Tests (PC, sources linked directly)          #
@@ -488,7 +497,7 @@ ASAN_CFLAGS := -I$(INC_DIR) -DPLATFORM_LINUX -DWITH_MEM_LOGGING=0 -g -O1 \
 test_asan_pc:
 	@echo "====> Running ASan/UBSan PC tests..."
 	$(Q)mkdir -p $(BIN_DIR)/linux
-	$(Q)for f in $(TEST_SRCS); do \
+	$(Q)for f in $(PC_TEST_SRCS); do \
 		n=$$(basename $$f .c); \
 		echo "  [RUN] $$n (asan)"; \
 		gcc $(ASAN_CFLAGS) -DRAMCAST_INTERNAL_KB=$(RAMCAST_INTERNAL_KB) \
@@ -510,7 +519,7 @@ WRAP_TEST_BIN := $(BIN_DIR)/linux/test_wrap_pc
 test_wrap_pc: $(TARGET_PC) $(TARGET_WRAP_PC)
 	@echo "====> Building + running wrap test..."
 	$(Q)mkdir -p $(dir $(WRAP_TEST_BIN))
-	$(Q)gcc $(PC_CFLAGS) -o $(WRAP_TEST_BIN) tests/test_wrap.c \
+	$(Q)gcc $(PC_TEST_CFLAGS) -o $(WRAP_TEST_BIN) tests/test_wrap.c \
 		-L$(LIB_DIR) -lramcast_wrap_pc -lramcast_pc -pthread $(WRAP_LDFLAGS)
 	$(Q)$(WRAP_TEST_BIN)
 
@@ -522,7 +531,7 @@ DEBUG_PC_LDFLAGS := -Wl,--whole-archive -L$(LIB_DIR) -lramcast_debug_pc -Wl,--no
 test_debug_pc: $(TARGET_DEBUG_PC) $(TARGET_PC)
 	@echo "====> Running PC debug tests..."
 	$(Q)mkdir -p $(BIN_DIR)/linux
-	$(Q)gcc $(PC_CFLAGS) -o $(BIN_DIR)/linux/test_debug_pc tests/test_debug.c $(DEBUG_PC_LDFLAGS)
+	$(Q)gcc $(PC_TEST_CFLAGS) -o $(BIN_DIR)/linux/test_debug_pc tests/test_debug.c $(DEBUG_PC_LDFLAGS)
 	$(Q)echo "  [RUN] $(BIN_DIR)/linux/test_debug_pc"
 	$(Q)timeout 5 stdbuf -oL -eL $(BIN_DIR)/linux/test_debug_pc 2>&1; \
 		rc=$$?; \
@@ -539,7 +548,7 @@ DEBUG_PC32_LDFLAGS := -m32 -Wl,--whole-archive -L$(LIB_DIR) -lramcast_debug_pc32
 test_debug_pc32: $(TARGET_DEBUG_PC32) $(TARGET_PC32)
 	@echo "====> Running PC 32-bit debug tests..."
 	$(Q)mkdir -p $(BIN_DIR)/linux32
-	$(Q)gcc $(PC32_CFLAGS) -o $(BIN_DIR)/linux32/test_debug_pc32 tests/test_debug.c $(DEBUG_PC32_LDFLAGS)
+	$(Q)gcc $(PC32_TEST_CFLAGS) -o $(BIN_DIR)/linux32/test_debug_pc32 tests/test_debug.c $(DEBUG_PC32_LDFLAGS)
 	$(Q)echo "  [RUN] $(BIN_DIR)/linux32/test_debug_pc32"
 	$(Q)timeout 5 stdbuf -oL -eL $(BIN_DIR)/linux32/test_debug_pc32 2>&1; \
 		rc=$$?; \

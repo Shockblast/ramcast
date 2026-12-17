@@ -34,11 +34,11 @@
 
 | Flag | Default | Description |
 |---|---|---|
-| `BUILD` | `release` | `release` (`-O2`) or `debug` (`-O0 -g`) |
+| `BUILD` | `release` | `release` (`-O2 -DNDEBUG`) or `debug` (`-O0 -g`) |
 | `USE_SH4ZAM` | `yes` | SH4ZAM memcpy on Dreamcast |
 | `USE_SQ` | `yes` | Store Queue writes (Dreamcast) |
 | `WITH_MEM_LOGGING` | `no` | Enable `RAMCAST_LOG()` in the base library |
-| `RAMCAST_INTERNAL_KB` | `32` | Internal universe size in KB (use 512+ for debug-companion sessions) |
+| `RAMCAST_INTERNAL_KB` | `8` | Internal universe size in KB (use 512+ for debug-companion sessions) |
 
 **PC:** builds with `gcc` (native). **PC 32-bit:** `make pc32`, `make debug_pc32` (-m32). **Dreamcast:** `sh-elf-gcc` via KOS.
 
@@ -302,7 +302,7 @@ void Mem_IslandUnlock(ramcast_island_t island);
 ### 8. Internal Island
 
 Carved from the top of the audited pool on every `Mem_Init`. Size is configurable
-via `RAMCAST_INTERNAL_KB` (default 32, 512+ for debug companion sessions).
+via `RAMCAST_INTERNAL_KB` (default 8, 512+ for debug companion sessions).
 Used by:
 - Debug companion: tracker hash table, tracker nodes, debug state
 - DYNAMIC buffer headers: via `ramcast_internal_alloc(size, align)`

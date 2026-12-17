@@ -192,11 +192,11 @@ Customize via `config.mk` (copy from `config.mk.example`) or `make` flags.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `BUILD` | `release` | `release` (`-O2`) or `debug` (`-O0 -g`) |
+| `BUILD` | `release` | `release` (`-O2 -DNDEBUG`) or `debug` (`-O0 -g`) |
 | `USE_SH4ZAM` | `yes` | Enable SH4ZAM optimized memcpy on Dreamcast |
 | `USE_SQ` | `yes` | Store Queue writes (Dreamcast only) |
 | `WITH_MEM_LOGGING` | `no` | Enable `RAMCAST_LOG()` in base library (debug companion has logging always on) |
-| `RAMCAST_INTERNAL_KB` | `32` | Internal island size in KB (buffer/region headers; 512+ for the full debug tracker — `./ramcast pc` and debug-test commands default to 512 and force a rebuild) |
+| `RAMCAST_INTERNAL_KB` | `8` | Internal island size in KB (buffer/region headers; 512+ for the full debug tracker — `./ramcast pc` and debug-test commands default to 512 and force a rebuild) |
 
 **Debug companion** (`libramcast_debug`) is built with `./ramcast pc` / `./ramcast dc`. Use `make pc` for base-only without debug lib.
 ---
