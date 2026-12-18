@@ -356,10 +356,9 @@ static void test_tags_preserved(void)
 	PASS();
 }
 
-/* Regression (FIX-02): after ClearIsland the stale handle must be
- * fully invalidated through the public accessors, not just through
- * First/Next enumeration, and must not alias a new buffer that
- * reuses the same bump slot. */
+/* Regression: after ClearIsland the stale handle must be fully invalidated
+ * through the public accessors, not just through First/Next enumeration.
+ * Once the bump slot is reused, the raw-pointer handles alias inherently. */
 static void test_epoch_stale_handle(void)
 {
 	TEST("Epoch invalidates stale handle accessors");
@@ -391,8 +390,8 @@ static void test_epoch_stale_handle(void)
 	PASS();
 }
 
-/* Regression (FIX-06): destroying the FIRST buffer must not break
- * enumeration of the remaining ones. */
+/* Regression: destroying the FIRST buffer must not break enumeration of
+ * the remaining ones. */
 static void test_destroy_first_enumeration(void)
 {
 	TEST("Destroy first buffer keeps enumeration");
@@ -418,8 +417,8 @@ static void test_destroy_first_enumeration(void)
 	PASS();
 }
 
-/* Regression (FIX-06/07): plain island bump allocations before the
- * first buffer must not break buffer enumeration. */
+/* Regression: plain island bump allocations before the first buffer must
+ * not break buffer enumeration. */
 static void test_mix_island_alloc(void)
 {
 	TEST("IslandAlloc before BufferCreate");
@@ -442,8 +441,8 @@ static void test_mix_island_alloc(void)
 	PASS();
 }
 
-/* Regression (FIX-05): creating/destroying dynamic buffers must
- * recycle the Internal Island header instead of leaking it. */
+/* Regression: creating/destroying dynamic buffers must recycle the
+ * Internal Island header instead of leaking it. */
 static void test_dynamic_recycle_loop(void)
 {
 	TEST("Dynamic create/destroy recycles header");
@@ -459,8 +458,8 @@ static void test_dynamic_recycle_loop(void)
 	PASS();
 }
 
-/* Regression (FIX-05/08): region nodes recycle, and Next filters by
- * island like First does. */
+/* Regression: region nodes recycle, and Next filters by island like
+ * First does. */
 static void test_region_recycle_and_next(void)
 {
 	TEST("Region recycle + Next island filter");

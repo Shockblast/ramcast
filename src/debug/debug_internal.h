@@ -23,10 +23,9 @@ typedef struct {
 } debug_tracker_slot_t;
 
 /* The slot table is allocated separately with a bucket count adapted
- * to the carved Internal Island size (see track.c): with the default
- * 16-32 KB internal island 8192 buckets cannot fit, and the tracker
- * used to disable itself silently while leak reports claimed
- * "no leaks". bucket_count == 0 means tracking is unavailable. */
+ * to the carved Internal Island size (see track.c): the default 16-32 KB
+ * internal island cannot fit 8192 buckets, so the tracker scales down and
+ * reports the limit. bucket_count == 0 means tracking is unavailable. */
 typedef struct {
 	debug_tracker_slot_t *slots;
 	uint32_t              bucket_count;

@@ -51,7 +51,7 @@ int main(void) {
 	/* --- Buffer API --- */
 	ramcast_island_t assets = Mem_CreateIsland("Assets", RAMCAST_MB(2), 100, ISL_STATIC);
 
-	/* STATIC buffers: island-backed, fijo */
+	/* STATIC buffers: island-backed, fixed-size */
 	ramcast_buffer_t tex = Mem_BufferCreate(assets, "wall_tex", RAMCAST_KB(512), 1001);
 	ramcast_buffer_t mdl = Mem_BufferCreate(assets, "player_mdl", RAMCAST_KB(256), 1002);
 	ramcast_buffer_t snd = Mem_BufferCreate(assets, "jump_sfx", RAMCAST_KB(64), 1003);

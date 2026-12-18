@@ -5,8 +5,9 @@
 #include "mem.h"
 
 void linux_mem_reserve(uintptr_t *start, size_t *size, size_t requested_size) {
-	/* PC Simulation: Use the size requested at runtime (via Mem_Init)
-	 * or default to 32MB if not specified. */
+	/* Host simulation: allocate a pool of the size requested via Mem_Init
+	 * (or 32 MB by default) with posix_memalign so the same allocator code
+	 * runs natively on Linux. */
 	if (requested_size == 0) {
 		requested_size = RAMCAST_MB(32);
 	}

@@ -1,13 +1,13 @@
-/* region.c — Regiones de memoria con nombre (desglose jerárquico).
+/* region.c — Named memory regions (optional hierarchical breakdown).
  *
- * API opcional: la app etiqueta sub-rangos de un island (p.ej. dentro de un
- * buffer: "leafs", "faces", "lightmap") para reportes jerárquicos
- * conservativos (used = marca de agua alta del rango, ver Mem_RegionCommit).
- * Zero-cargo si no se usa.
+ * Optional reporting API: the application tags sub-ranges of an island
+ * (e.g. within a buffer: "leafs", "faces", "lightmap") for conservative
+ * hierarchical reports. `used` is a high-water mark of the range; see
+ * Mem_RegionCommit(). Zero cost when unused.
  *
- * Los nodos se guardan en el Internal Island para no comer memoria de usuario.
- * Los nodos destruidos se reciclan con una freelist (FIX-05): el Internal
- * Island es bump-only y nunca recuperaría esos nodos.
+ * Nodes are allocated from the Internal Island so they do not consume user
+ * pool memory. Destroyed nodes are recycled through a free list because the
+ * Internal Island is a bump allocator and would never reclaim them.
  */
 #include <stdio.h>
 #include <string.h>

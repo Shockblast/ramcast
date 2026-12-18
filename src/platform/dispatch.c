@@ -23,7 +23,7 @@ void platform_mutex_init(void) {
 #if defined(PLATFORM_LINUX)
 	linux_mutex_init();
 #endif
-	/* Dreamcast: no-op, mutex init is inline in ramcast_audit via IRQ locks */
+	/* Dreamcast: no-op; the IRQ-based lock needs no initialization. */
 }
 
 void platform_mem_zero_sq(void *dest, size_t size) {

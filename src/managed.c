@@ -55,16 +55,15 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	 *     nibble small holes instead of splitting the big ones.
 	 *     Pass 2 (miss in window) accepts any sufficient block
 	 *     from the cursor with one wrap.
-	 * Default is the legacy head-first search (first-fit):
-	 * deterministic packing from the head, large contiguous tail --
-	 * what long-running workloads tuned on small heaps (Makroncast
-	 * DC: 2.5 MB managed heap under precache churn) depend on for
-	 * transient allocs/realloc growths. RAMCAST_NEXT_FIT opts into
-	 * the hybrid roving-cursor search above (faster on synthetic
-	 * churn patterns, but spreads allocations and fragments the
-	 * tail). The cursor is revalidated here and adjusted on
-	 * coalesce in ramcast_free_locked, because merging removes
-	 * block headers. */
+	 * The default is first-fit from the head: deterministic packing from
+	 * the head with a large contiguous tail, which long-running workloads
+	 * tuned on small heaps (Makroncast DC: 2.5 MB managed heap under
+	 * precache churn) depend on for transient allocs/realloc growths.
+	 * RAMCAST_NEXT_FIT opts into the hybrid roving-cursor search above
+	 * (faster on synthetic churn patterns, but spreads allocations and
+	 * fragments the tail). The cursor is revalidated here and adjusted on
+	 * coalesce in ramcast_free_locked, because merging removes block
+	 * headers. */
 	ramcast_block_t *best = NULL;
 #if defined(RAMCAST_NEXT_FIT)
 	{

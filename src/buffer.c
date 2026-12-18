@@ -4,7 +4,7 @@
 
 static ramcast_buffer_t dynamic_buffers_head = NULL;
 /* Destroyed DYNAMIC headers are recycled here instead of being lost
- * in the bump-allocated Internal Island forever (FIX-05). */
+ * forever in the bump-allocated Internal Island. */
 static ramcast_buffer_t dynamic_free_head = NULL;
 
 static size_t buf_header_size(void)
@@ -13,16 +13,16 @@ static size_t buf_header_size(void)
 }
 
 /* Extra tail space reserved for the debug canary so it never sits
- * inside the user payload (FIX-03). */
+ * inside the user payload. */
 static size_t buf_canary_space(void)
 {
 	return (ramcast_dbg_flags & RAMCAST_DBG_CANARY) ? RAMCAST_CANARY_SIZE : 0;
 }
 
-/* A handle is usable only while its magic matches and, for STATIC
- * buffers, its epoch matches the island's current epoch. After a
- * Clear/Erase/Release the island epoch moves on and stale handles
- * must fail every accessor, not just enumeration (FIX-02). */
+/* A handle is usable only while its magic matches and, for STATIC buffers,
+ * its epoch matches the island's current epoch. After a Clear/Erase/Release
+ * the island epoch advances and stale handles must fail every accessor (not
+ * just enumeration). */
 static int buf_valid(ramcast_buffer_t buf)
 {
 	if (!buf || buf->magic != RAMCAST_BUFFER_MAGIC)
@@ -92,10 +92,9 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreate(ramcast_island_t island,
 	if (name)
 		snprintf(buf->name, sizeof(buf->name), "%s", name);
 
-	/* Append to the island's buffer list (creation order). This
-	 * replaces the old payload scan in First/Next, so destroying
-	 * the first buffer or allocating raw island memory before the
-	 * first buffer no longer breaks enumeration (FIX-06). */
+	/* Append to the island's buffer list in creation order. Keeping an
+	 * explicit list keeps First/Next/Find working even after raw island
+	 * allocations or destroying the first buffer. */
 	if (!island->buffer_head) {
 		island->buffer_head = buf;
 	} else {
@@ -283,8 +282,7 @@ RAMCAST_ATTR_HOT int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size)
 		return -1;
 	}
 
-	/* A locked island blocks structural changes, including resize
-	 * (previously only Create/Destroy were blocked). */
+	/* A locked island blocks structural changes, including resize. */
 	if (RAMCAST_UNLIKELY(buf->island->locked)) {
 		RAMCAST_UNLOCK();
 		return -1;

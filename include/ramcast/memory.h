@@ -117,30 +117,32 @@ void Mem_DumpBuffers(ramcast_island_t island);
 void Mem_DumpAllBuffers(void);
 
 /* ------------------------------------------------------------------ */
-/* Regiones con nombre (Fase 2, opcional).                             */
-/* Desglose jerárquico de memoria por contención de rango, sin cambiar */
-/* el resto de la API. Solo se registra si la app lo usa (zero-cargo). */
+/* Named regions (optional).                                           */
+/* Hierarchical memory breakdown by range containment, without changing */
+/* the rest of the API. Zero cost when unused: nothing is allocated     */
+/* unless the application creates a region.                             */
 /* ------------------------------------------------------------------ */
 typedef struct ramcast_region_s ramcast_region_s;
 typedef ramcast_region_s *ramcast_region_t;
 
-/* Crea una región nombrada dentro de `island`. El rango [base, base+size)
- * debe caber dentro del island; no se valida en runtime (reporte visual). */
+/* Creates a named region inside `island`. The range [base, base+size)
+ * should lie within the island; containment is not validated at runtime
+ * (this is reporting metadata). Returns NULL on invalid arguments. */
 ramcast_region_t Mem_RegionCreate(ramcast_island_t island, const char *name,
                                   void *base, size_t size, int tag);
 void Mem_RegionDestroy(ramcast_region_t region);
 void Mem_RegionClear(ramcast_island_t island);
-/* Reporta que `bytes` del rango de la región están en uso. Devuelve
- * la región que contiene `ptr`, o NULL. */
+/* Reports that `bytes` starting at `ptr` are in use. Returns the region
+ * containing `ptr`, or NULL if none matches. */
 ramcast_region_t Mem_RegionCommit(void *ptr, size_t bytes);
-void Mem_RegionReset(ramcast_region_t region);   /* used = 0 (sin destruir) */
+void Mem_RegionReset(ramcast_region_t region);   /* used = 0 (without destroying) */
 size_t Mem_RegionUsed(ramcast_region_t region);
 size_t Mem_RegionSize(ramcast_region_t region);
 const char *Mem_RegionName(ramcast_region_t region);
 ramcast_region_t Mem_RegionFirst(ramcast_island_t island);
 ramcast_region_t Mem_RegionNext(ramcast_region_t region);
 
-/* Aliases legacy (backward-compat). */
+/* Backward-compatible aliases. */
 #define mem_region_t   ramcast_region_t
 #define Mem_RegionCreateTagged Mem_RegionCreate
 

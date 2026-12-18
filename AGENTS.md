@@ -61,7 +61,7 @@ src/
   core.c                 → global state + Mem_Init + Internal Island (configurable, default 32 KB)
   island.c               → island create/alloc/clear/erase/destroy + lock/unlock
   buffer.c               → named buffer API (STATIC/DYNAMIC)
-  region.c               → named region API (hierarchical breakdown, Phase 2)
+  region.c               → named region API (hierarchical breakdown)
   managed.c              → managed heap: alloc/free/realloc/tags (doubly-linked free-list, first-fit)
  wrap/ramcast_wrap.c    → optional linker --wrap interceptors (libramcast_wrap_*; tag + fallback hook)
   stats.c                → Mem_Stats, Mem_DumpMap, Mem_Check (full integrity)

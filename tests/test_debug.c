@@ -76,9 +76,9 @@ static int test_canary_overflow_detection(void) {
 	return 1;
 }
 
-/* Regression (FIX-03): writing the FULL declared size of a buffer
- * (STATIC and DYNAMIC) is legal use and must not trip the canary on
- * destroy. The canary belongs outside the user payload. */
+/* Regression: writing the FULL declared size of a buffer (STATIC and
+ * DYNAMIC) is legal use and must not trip the canary on destroy. The
+ * canary belongs outside the user payload. */
 static int test_buffer_canary_full_write(void) {
 	ramcast_island_t isl = Mem_CreateIsland("CanaryBuf", 64 * 1024, 43, ISL_STATIC);
 	assert(isl != NULL);

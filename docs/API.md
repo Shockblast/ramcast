@@ -198,41 +198,42 @@ Prints all buffers across all islands plus DYNAMIC buffers.
 
 ## Named Regions (Region API)
 
-Desglose jerárquico opcional de un island en sub-rangos con nombre (p.ej. dentro
-de un buffer: "leafs", "faces", "lightmap"). Solo se registra memoria si la app
-lo usa; el resto se reporta como "(resto sin nombre)" del padre en el árbol IPC.
+Optional hierarchical breakdown of an island into named sub-ranges (e.g.
+inside a buffer: "leafs", "faces", "lightmap"). Memory is only tracked
+when the application registers regions; the rest is reported as an
+unnamed remainder of the parent in the resulting hierarchy.
 
 #### `ramcast_region_t Mem_RegionCreate(ramcast_island_t island, const char *name, void *base, size_t size, int tag)`
-Crea una región nombrada en `[base, base+size)` dentro de `island`. No se valida
-la contención en runtime (es modelado para reporte). Devuelve NULL si los args
-son inválidos.
+Creates a named region at `[base, base+size)` inside `island`. Containment
+is not validated at runtime (this is reporting metadata). Returns NULL on
+invalid arguments.
 
 #### `void Mem_RegionDestroy(ramcast_region_t region)`
-Elimina la región del registro.
+Removes the region from the registry.
 
 #### `void Mem_RegionClear(ramcast_island_t island)`
-Elimina todas las regiones de un island.
+Removes all regions belonging to an island.
 
 #### `ramcast_region_t Mem_RegionCommit(void *ptr, size_t bytes)`
-Reporta que `bytes` dentro de la región que contiene `ptr` están en uso
-(incrementa `used` si queda por encima). Devuelve la región que contiene `ptr` o NULL.
+Reports that `bytes` starting at `ptr` are in use (raises `used` if this
+extends the high-water mark). Returns the region containing `ptr`, or NULL.
 
 #### `void Mem_RegionReset(ramcast_region_t region)`
-Pone `used` a 0 sin destruir la región.
+Sets `used` to 0 without destroying the region.
 
 #### `size_t Mem_RegionUsed(ramcast_region_t region)`
-Bytes marcados como usados de la región.
+Bytes marked as used in the region.
 
 #### `size_t Mem_RegionSize(ramcast_region_t region)`
-Tamaño del rango de la región.
+Size of the region's range.
 
 #### `const char *Mem_RegionName(ramcast_region_t region)`
 
 #### `ramcast_region_t Mem_RegionFirst(ramcast_island_t island)`
 #### `ramcast_region_t Mem_RegionNext(ramcast_region_t region)`
-Enumeración (patrón First/Next).
+First/Next enumeration.
 
-Alias legacy: `mem_region_t`, `Mem_RegionCreateTagged`.
+Backward-compatible aliases: `mem_region_t`, `Mem_RegionCreateTagged`.
 
 ---
 

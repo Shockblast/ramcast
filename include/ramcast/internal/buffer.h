@@ -11,7 +11,7 @@
 struct ramcast_island_s;
 
 typedef enum {
-	RAMCAST_BUF_STATIC,   /* island-backed, bump, fijo */
+	RAMCAST_BUF_STATIC,   /* island-backed, bump-allocated, fixed-size */
 	RAMCAST_BUF_DYNAMIC   /* managed-heap-backed, resizable */
 } ramcast_buf_type_t;
 

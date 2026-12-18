@@ -136,8 +136,8 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 			return;
 		}
 	} else {
-		/* .stack_margin en config manda; si es 0 se respeta un
-		 * Mem_SetStackSafetyMargin() previo, si no el default. */
+		/* config->stack_margin wins; when 0, honor a previous
+		 * Mem_SetStackSafetyMargin() call, otherwise use the default. */
 		if (config->stack_margin)
 			ramcast_stack_margin = config->stack_margin;
 		size_t margin = ramcast_stack_margin;
@@ -338,13 +338,13 @@ void *RAMCAST_ATTR_HOT Mem_Set8(void *dest, uint8_t val, size_t count) {
 void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 	if (tag == RC_TAG_NONE) return;
 
-	/* Phase 1 (lock): collect managed blocks + islands with this tag.
-	 * Collected managed blocks are marked free == 2 ("erasing") while
-	 * unlocked so the allocator, Mem_Free and Mem_Realloc cannot reuse or
-	 * coalesce them before the wipe completes.
-	 * Phase 2 (no lock): SQ wipe. Wiping MBs with IRQ-off freezes
-	 * audio/PVR/scheduler, so never hold RAMCAST_LOCK across ZeroSQ.
-	 * Phase 3 (lock): revalidate and release the erasing blocks. */
+	/* Step 1 (locked): collect managed blocks and islands with this tag.
+	 * Collected blocks are marked free == 2 ("erasing") while unlocked so
+	 * the allocator, Mem_Free and Mem_Realloc cannot reuse or coalesce
+	 * them before the wipe completes.
+	 * Step 2 (unlocked): SQ wipe. Holding RAMCAST_LOCK across ZeroSQ
+	 * would freeze audio/PVR/scheduler on Dreamcast.
+	 * Step 3 (locked): revalidate and release the erasing blocks. */
 	void *ptrs[RAMCAST_FREETAG_MAX_BATCH];
 	size_t sizes[RAMCAST_FREETAG_MAX_BATCH];
 	ramcast_island_t isls[RAMCAST_FREETAG_MAX_BATCH];
@@ -353,8 +353,7 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 	int isl_truncated = 0;
 	int first = 1;
 
-	/* Managed blocks are processed in batches until none remain:
-	 * a single batch used to silently skip blocks beyond the cap.
+	/* Managed blocks are processed in batches until none remain.
 	 * Islands are collected once, on the first pass. */
 	for (;;) {
 	count = 0;

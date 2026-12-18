@@ -87,8 +87,8 @@ extern ramcast_block_t *ramcast_alloc_cursor; /* next-fit roving start (only und
 extern uint8_t *ramcast_managed_heap_end;
 extern size_t ramcast_stack_margin;
 
-/* Regiones con nombre (Fase 2). Lista enlazada global; server las enumera
- * junto a islands/buffers para componer el árbol. */
+/* Named regions: global linked list; tools can enumerate regions alongside
+ * islands and buffers to build a memory hierarchy. */
 #define RAMCAST_REGION_MAGIC   0x5245474E
 struct ramcast_region_s;
 struct ramcast_region_s {

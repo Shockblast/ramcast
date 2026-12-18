@@ -63,9 +63,9 @@ void test_managed_heap() {
 	printf("  OK\n");
 }
 
-/* Regression (FIX-01): Mem_BlockSize/Mem_Realloc must not dereference
- * ptr-32 for pointers that are not managed-heap blocks. A foreign
- * pointer at a page boundary has no readable header at ptr-32. */
+/* Regression: Mem_BlockSize/Mem_Realloc must not dereference ptr-32 for
+ * pointers that are not managed-heap blocks. A foreign pointer at a page
+ * boundary has no readable header at ptr-32. */
 void test_foreign_ptr() {
 	printf("Testing foreign/island pointers to BlockSize/Realloc...\n");
 #ifdef PLATFORM_LINUX
