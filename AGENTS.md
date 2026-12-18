@@ -5,7 +5,7 @@
 **ramcast** is a high-performance memory manager for **Sega Dreamcast** (SH-4 CPU). MIT license. Author: Daniel Espinosa (Shockblast). Used in the Quake 2 port (Makroncast).
 
 - **Language:** C99/C11 with GNU extensions (`__attribute__`, `__builtin_expect`)
-- **Assembly:** SH-4 (`src/platform/dreamcast/core.S`) — `PREF` instruction with errata workaround
+- **Store Queues / cache:** Dreamcast SQ goes through KOS `<dc/sq.h>` (`sq_lock`/`sq_wait`/`sq_clr`/`sq_cpy`/`sq_set32`) and SH4ZAM `shz_sq_memcpy32`/`shz_memcpy32` + KOS cache helpers; no direct QACR/SQ0 poking.
 - **Build:** GNU Make + `./ramcast` script (podman wrapper for the KOS toolchain)
 - **Testing:** self-contained C programs with `assert()` (no external framework)
 - **Dual-target:** Dreamcast (real hardware/emulator) + Linux (GDB/Valgrind)
@@ -76,7 +76,7 @@ src/
     snapshot.c           → Mem_DebugSnapshot: binary metadata snapshot (PC)
   platform/
     dispatch.c           → platform_mem_* routing → dc_* or linux_* (#ifdef PLATFORM_*)
-    dreamcast/           → sbrk, IRQ lock, SQ hardware, SH-4 asm
+    dreamcast/           → sbrk, IRQ lock, SQ via KOS dc/sq.h + sh4zam
     linux/               → posix_memalign, pthread mutex, memset/memcpy fallbacks
 tests/                   → multiplatform tests
 tests/dreamcast/         → Dreamcast-only tests

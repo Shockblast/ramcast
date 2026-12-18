@@ -102,7 +102,11 @@ Store Queue wipe + reset. Zeros the entire island, then resets bump pointer.
 Links a secondary island for overflow. If primary is full, fallback is tried.
 
 ### `void Mem_DestroyIsland(mem_island_t island)`
-Releases island memory back to the pool.
+Unlinks the island from the pool chain, clears its named regions and any
+fallback links pointing to it, and invalidates its buffers. Sequential
+pool space is reclaimed only when this island is the most recently carved
+one (the bump floor can only rewind); otherwise the carved bytes remain
+reserved for the allocator's lifetime.
 
 ### `mem_island_t Mem_FindIsland(const char *name)`
 Finds an island by name (e.g. `"System"` for the managed heap, to anchor
@@ -270,7 +274,8 @@ memset wrapper. Uses platform-optimized path (SH4ZAM if available).
 ### `void *Mem_Set8(void *dest, uint8_t val, size_t count)`
 ### `void *Mem_Set16(void *dest, uint16_t val, size_t count)`
 ### `void *Mem_Set32(void *dest, uint32_t val, size_t count)`
-Typed set operations. `Mem_Set16` and `Mem_Set32` use SQ acceleration on aligned buffers.
+Typed set operations, returning the original `dest` pointer (memset-style).
+`Mem_Set16` and `Mem_Set32` use SQ acceleration on aligned buffers.
 
 ### `void *Mem_Copy(void *dest, const void *src, size_t size)`
 memcpy wrapper.
@@ -282,12 +287,17 @@ memmove wrapper. Uses SH4ZAM or libfastmem when available.
 Inline: `Mem_Set(dest, 0, size)`.
 
 ### `void Mem_ZeroSQ(void *dest, size_t size)`
-Store Queue zero. Unaligned heads/tails are handled with scalar
-writes; the 32B-multiple body uses SQ bursts on Dreamcast.
-On Linux: falls back to memset (so PC runs do not validate the SQ path).
+Store Queue zero. Unaligned heads/tails are handled with scalar writes; the
+32B-multiple body invalidates its cached lines and uses KOS SQ bursts
+(`sq_clr`) on Dreamcast, then drains with `sq_wait()`. On Linux: falls back
+to memset (so PC runs do not validate the SQ path).
 
 ### `void Mem_CopySQ(void *dest, const void *src, size_t size)`
-Store Queue copy. Same alignment requirements. On Linux: falls back to memcpy.
+Aligned copy: requires 32B-aligned `dest`, 8B-aligned `src` and a 32B-multiple
+size, otherwise falls back to `Mem_Copy`. On Dreamcast with SH4ZAM, cacheable
+system RAM uses the cached `shz_memcpy32` path (faster than SQ for cached
+RAM); uncached/VRAM/TA destinations use the Store Queues (`shz_sq_memcpy32`
+under KOS `sq_lock`, or KOS `sq_cpy` without SH4ZAM). On Linux: memcpy.
 
 ---
 
