@@ -11,7 +11,12 @@ RAMCAST_ATTR_COLD ramcast_island_t Mem_CreateIsland(const char *name, size_t siz
 		return NULL;
 	}
 
-	/* Align size to 32 bytes */
+	/* Align size to 32 bytes (guard against wrap before rounding). */
+	if (RAMCAST_UNLIKELY(size > (size_t)-1 - (RAMCAST_CACHE_LINE - 1))) {
+		RAMCAST_LOG("[RAMCAST ERROR] OOM creating Sequential Island (Tag %d, Size %zu)\n", tag, size);
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 	size = RAMCAST_ALIGN_32(size);
 
 	/* Calculate total overhead: [Header] [Padding] [GuardStart] [Data] [GuardEnd] */
@@ -81,10 +86,15 @@ RAMCAST_ATTR_HOT void *Mem_IslandAlloc(ramcast_island_t island, size_t size) {
 	RAMCAST_PREFETCH_ISLAND(island);
 
 	/* Apply 32-byte alignment for SH-4 cache lines */
+	if (RAMCAST_UNLIKELY(size > (size_t)-1 - (RAMCAST_CACHE_LINE - 1))) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 	size = RAMCAST_ALIGN_32(size);
 
-	/* Size check */
-	if (RAMCAST_UNLIKELY(island->used + size > island->size)) {
+	/* Size check (subtraction form avoids used + size overflow) */
+	if (RAMCAST_UNLIKELY(island->used > island->size ||
+	                     size > island->size - island->used)) {
 		/* Attempt fallback if configured. Log while holding the lock,
 		 * then unlock before recursing: the inner call takes the lock
 		 * itself; returning it directly would leak one level
@@ -129,17 +139,27 @@ static int island_chain_reaches(ramcast_island_t start, ramcast_island_t target)
 }
 
 void Mem_SetFallback(ramcast_island_t primary, ramcast_island_t fallback) {
-	if (!primary) return;
+	if (!primary || primary->magic != RAMCAST_ISLAND_MAGIC) return;
+	if (fallback && fallback->magic != RAMCAST_ISLAND_MAGIC) return;
+	RAMCAST_LOCK();
+	if (primary->magic != RAMCAST_ISLAND_MAGIC ||
+	    (fallback && fallback->magic != RAMCAST_ISLAND_MAGIC)) {
+		RAMCAST_UNLOCK();
+		return;
+	}
 	if (fallback == primary) {
 		RAMCAST_LOG("[RAMCAST WARN] Mem_SetFallback: self-fallback on '%s' ignored.\n", primary->name);
+		RAMCAST_UNLOCK();
 		return;
 	}
 	if (fallback && island_chain_reaches(fallback, primary)) {
 		RAMCAST_LOG("[RAMCAST WARN] Mem_SetFallback: '%s'->'%s' would create a cycle; ignored.\n",
 		            primary->name, fallback->name);
+		RAMCAST_UNLOCK();
 		return;
 	}
 	primary->fallback = fallback;
+	RAMCAST_UNLOCK();
 }
 
 ramcast_island_t Mem_FindIsland(const char *name) {
@@ -159,7 +179,12 @@ ramcast_island_t Mem_FindIsland(const char *name) {
 
 RAMCAST_ATTR_HOT void Mem_ClearIsland(ramcast_island_t island) {
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC)) return;
-	
+	RAMCAST_LOCK();
+	if (RAMCAST_UNLIKELY(island->magic != RAMCAST_ISLAND_MAGIC)) {
+		RAMCAST_UNLOCK();
+		return;
+	}
+
 	/* Verify guards before clearing (safety check) */
 	if (!ramcast_check_guards((uint32_t *)(island->base - RAMCAST_ISLAND_GUARD_SIZE), RAMCAST_ISLAND_GUARD_SIZE / 4) ||
 		!ramcast_check_guards((uint32_t *)(island->base + island->size), RAMCAST_ISLAND_GUARD_SIZE / 4)) {
@@ -173,6 +198,7 @@ RAMCAST_ATTR_HOT void Mem_ClearIsland(ramcast_island_t island) {
 	island->epoch++;
 	island->used = 0;
 	island->buffer_head = NULL;
+	RAMCAST_UNLOCK();
 }
 
 
@@ -182,16 +208,38 @@ RAMCAST_ATTR_HOT void Mem_EraseIsland(ramcast_island_t island) {
 	/* Verify guards before erasing */
 	Mem_CheckGuards(island);
 
-	/* Physically wipe memory using fast SQ */
-	Mem_ZeroSQ(island->base, island->size);
+	/* Do not hold RAMCAST_LOCK across the long SQ wipe (would freeze
+	 * interrupts/audio on Dreamcast). Snapshot the range, wipe, then
+	 * reset the state once the wipe is done. */
+	RAMCAST_LOCK();
+	if (island->magic != RAMCAST_ISLAND_MAGIC) {
+		RAMCAST_UNLOCK();
+		return;
+	}
+	uint8_t *base = island->base;
+	size_t size = island->size;
+	RAMCAST_UNLOCK();
 
-	island->epoch++;
-	island->used = 0;
-	island->buffer_head = NULL;
+	Mem_ZeroSQ(base, size);
+
+	RAMCAST_LOCK();
+	if (island->magic == RAMCAST_ISLAND_MAGIC &&
+	    island->base == base && island->size == size) {
+		island->epoch++;
+		island->used = 0;
+		island->buffer_head = NULL;
+	}
+	RAMCAST_UNLOCK();
 }
 
 void Mem_DestroyIsland(ramcast_island_t island) {
 	if (!island || island->magic != RAMCAST_ISLAND_MAGIC) return;
+
+	RAMCAST_LOCK();
+	if (island->magic != RAMCAST_ISLAND_MAGIC) {
+		RAMCAST_UNLOCK();
+		return;
+	}
 
 	/* The System island backs the managed heap (ramcast_fast_head).
 	 * Destroying it would leave the heap pointing into reusable
@@ -199,10 +247,17 @@ void Mem_DestroyIsland(ramcast_island_t island) {
 	if (island->strategy == MEM_STRATEGY_MANAGED) {
 		RAMCAST_LOG("[RAMCAST ERROR] Mem_DestroyIsland: '%s' is the managed-heap island; refusing.\n",
 		            island->name);
+		RAMCAST_UNLOCK();
 		return;
 	}
 
-	RAMCAST_LOCK();
+	/* Drop named regions anchored to this island and clear any fallback
+	 * links from other islands so no dangling island pointer survives. */
+	Mem_RegionClear(island);
+	for (struct ramcast_island_s *cur = ramcast_island_head; cur; cur = cur->next) {
+		if (cur != island && cur->fallback == island)
+			cur->fallback = NULL;
+	}
 
 	/* Find previous island in the linked list */
 	struct ramcast_island_s *prev = NULL;
@@ -284,14 +339,22 @@ RAMCAST_ATTR_HOT void *Mem_AllocAdaptive(size_t size, int primary_tag, int fallb
 RAMCAST_ATTR_HOT size_t Mem_IslandMark(ramcast_island_t island) {
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC))
 		return 0;
-	return island->used;
+	RAMCAST_LOCK();
+	size_t used = (island->magic == RAMCAST_ISLAND_MAGIC) ? island->used : 0;
+	RAMCAST_UNLOCK();
+	return used;
 }
 
 RAMCAST_ATTR_HOT int Mem_IslandRelease(ramcast_island_t island, size_t mark) {
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC))
 		return -1;
-	if (RAMCAST_UNLIKELY(mark > island->size))
+	RAMCAST_LOCK();
+	if (RAMCAST_UNLIKELY(island->magic != RAMCAST_ISLAND_MAGIC ||
+	                     mark > island->size ||
+	                     (mark & (RAMCAST_CACHE_LINE - 1)) != 0)) {
+		RAMCAST_UNLOCK();
 		return -1;
+	}
 	/* Rewind-only in practice (Hunk FreeToLowMark). Growing via release
 	 * is allowed if mark <= size but exposes uninitialized memory;
 	 * caller owns zeroing. Always bump epoch: buffer handles past mark
@@ -301,6 +364,7 @@ RAMCAST_ATTR_HOT int Mem_IslandRelease(ramcast_island_t island, size_t mark) {
 	island->buffer_head = NULL;
 	if (island->used == 0)
 		island->buffer_mode = 0;
+	RAMCAST_UNLOCK();
 	return 0;
 }
 
@@ -325,6 +389,7 @@ RAMCAST_ATTR_COLD int Mem_CheckGuards(ramcast_island_t island) {	if (RAMCAST_UNL
 
 RAMCAST_ATTR_COLD int Mem_CheckAllGuards(void) {
 	int corrupted_count = 0;
+	RAMCAST_LOCK();
 	struct ramcast_island_s *curr = ramcast_island_head;
 
 	while (curr) {
@@ -333,6 +398,7 @@ RAMCAST_ATTR_COLD int Mem_CheckAllGuards(void) {
 		}
 		curr = curr->next;
 	}
+	RAMCAST_UNLOCK();
 
 	return corrupted_count;
 }

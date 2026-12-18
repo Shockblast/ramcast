@@ -50,7 +50,7 @@ typedef ramcast_island_t   mem_island_t;
 typedef struct ramcast_block_s {
 	size_t size;
 	int tag;
-	int free;
+	int free; /* 0 = allocated, 1 = free, 2 = being wiped by Mem_EraseTag */
 	uint32_t magic;
 	uint32_t sentinel;
 	struct ramcast_block_s *prev, *next;

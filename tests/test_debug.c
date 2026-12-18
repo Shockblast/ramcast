@@ -95,6 +95,22 @@ static int test_buffer_canary_full_write(void) {
 	return 1;
 }
 
+/* Regression: growing a STATIC buffer moves the trailing canary to the new
+ * capacity. Destroying it must verify the relocated canary, not the old
+ * payload bytes. */
+static int test_buffer_static_resize_canary(void) {
+	ramcast_island_t isl = Mem_CreateIsland("ResizeCanary", 64 * 1024, 45, ISL_STATIC);
+	assert(isl != NULL);
+
+	ramcast_buffer_t buf = Mem_BufferCreate(isl, "grow", 64, 11);
+	assert(buf != NULL);
+	assert(Mem_BufferResize(buf, 128) == 0);
+	assert(Mem_BufferSize(buf) == 128);
+	memset(Mem_BufferData(buf), 0x5A, 128);
+	Mem_BufferDestroy(buf); /* must not panic */
+	return 1;
+}
+
 static char leak_capture[16384];
 static size_t leak_capture_len = 0;
 static void capture_log_cb(int level, const char *msg) {
@@ -244,6 +260,8 @@ int main(void) {
 	assert(test_canary_overflow_detection());
 	RAMCAST_LOG("   PASSED\n");
 	assert(test_buffer_canary_full_write());
+	RAMCAST_LOG("   PASSED\n");
+	assert(test_buffer_static_resize_canary());
 	RAMCAST_LOG("   PASSED\n");
 	assert(test_leak_report_detects());
 	RAMCAST_LOG("   PASSED\n");

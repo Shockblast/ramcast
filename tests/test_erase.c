@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <assert.h>
 #include <ramcast/ramcast.h>
 
 #ifdef PLATFORM_DREAMCAST
@@ -48,6 +49,26 @@ void test_erase_logic() {
 	}
 }
 
+/* More than one RAMCAST_FREETAG_MAX_BATCH (512) exercises the multi-batch
+ * loop and the "erasing" block state across unlock windows. */
+#define BATCH_TEST_COUNT 600
+static void test_erase_batches(void) {
+	printf("Testing Erase across >512-block batches...\n");
+	void *ptrs[BATCH_TEST_COUNT];
+	for (int i = 0; i < BATCH_TEST_COUNT; i++) {
+		ptrs[i] = Mem_AllocTagged(128, TEST_TAG);
+		assert(ptrs[i] != NULL);
+		memset(ptrs[i], 0xA5, 128);
+	}
+	Mem_EraseTag(TEST_TAG);
+	for (int i = 0; i < BATCH_TEST_COUNT; i++) {
+		const uint8_t *p = (const uint8_t *)ptrs[i];
+		for (int j = 0; j < 128; j++)
+			assert(p[j] == 0);
+	}
+	printf("  Batch erase OK (%d blocks wiped)\n", BATCH_TEST_COUNT);
+}
+
 int main() {
 #ifdef PLATFORM_DREAMCAST
 	screen_init();
@@ -56,6 +77,7 @@ int main() {
 
 	printf("========== ramcast Erase/Purge Tests ==========\n");
 	test_erase_logic();
+	test_erase_batches();
 	printf("==============================================\n");
 	
 	printf("\n[Infinite Loop for Log Reading]\n");

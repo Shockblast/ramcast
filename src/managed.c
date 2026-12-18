@@ -18,11 +18,18 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	/* Removed Mem_Check for performance in hot path */
 
 	if (size < RAMCAST_CACHE_LINE) size = RAMCAST_CACHE_LINE;
-	
+
+	/* Guard both the canary addition and the alignment rounding against
+	 * size_t wrap before they happen. */
+	if (RAMCAST_UNLIKELY(size > (size_t)-1 - RAMCAST_CANARY_SIZE)) {
+		RAMCAST_LOG("Mem_Alloc: Size %u too big!\n", (unsigned int)size);
+		MANAGED_UNLOCK();
+		return NULL;
+	}
 	if (ramcast_dbg_flags & RAMCAST_DBG_CANARY)
 		size += RAMCAST_CANARY_SIZE;
-	
-	if (size > (size_t)-(int)RAMCAST_CACHE_LINE) {
+
+	if (RAMCAST_UNLIKELY(size > (size_t)-1 - (RAMCAST_CACHE_LINE - 1))) {
 		RAMCAST_LOG("Mem_Alloc: Size %u too big!\n", (unsigned int)size);
 		MANAGED_UNLOCK();
 		return NULL;
@@ -80,7 +87,7 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 				if (RAMCAST_UNLIKELY(curr->magic != RAMCAST_BLOCK_MAGIC)) {
 					RAMCAST_ERROR(1, "Mem_Alloc: Heap Corruption at %p!\n", curr);
 				}
-				if (curr->free && curr->size >= size &&
+				if (curr->free == 1 && curr->size >= size &&
 				    curr->size < best_size) {
 					best = curr;
 					best_size = curr->size;
@@ -116,7 +123,7 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 					if (RAMCAST_UNLIKELY(curr->magic != RAMCAST_BLOCK_MAGIC)) {
 						RAMCAST_ERROR(1, "Mem_Alloc: Heap Corruption at %p!\n", curr);
 					}
-					if (curr->free && curr->size >= size &&
+					if (curr->free == 1 && curr->size >= size &&
 					    curr->size <= cap) {
 						best = curr;
 						break;
@@ -132,7 +139,7 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 					if (RAMCAST_UNLIKELY(curr->magic != RAMCAST_BLOCK_MAGIC)) {
 						RAMCAST_ERROR(1, "Mem_Alloc: Heap Corruption at %p!\n", curr);
 					}
-					if (curr->free && curr->size >= size) {
+					if (curr->free == 1 && curr->size >= size) {
 						best = curr;
 						break;
 					}
@@ -154,7 +161,7 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 				 RAMCAST_ERROR(1, "Mem_Alloc: Heap Corruption at %p!\n", curr);
 			}
 
-			if (curr->free && curr->size >= size) {
+			if (curr->free == 1 && curr->size >= size) {
 				best = curr;
 				break;
 			}
@@ -370,7 +377,9 @@ bool ramcast_free_locked(void *ptr) {
 
 	ramcast_debug_canary_verify(ptr, block->size);
 
-	if (RAMCAST_UNLIKELY(block->free)) {
+	if (RAMCAST_UNLIKELY(block->free != 0)) {
+		/* free == 1: already freed; free == 2: being wiped by
+		 * Mem_EraseTag and not reusable/freeable until it finishes. */
 		return false;
 	}
 
@@ -380,8 +389,9 @@ bool ramcast_free_locked(void *ptr) {
 	block->free = 1;
 	block->tag = RC_TAG_NONE;
 
-	/* Coalesce */
-	if (block->next && block->next->free) {
+	/* Coalesce only with blocks in the normal free state (1), never with
+	 * a block currently being wiped by Mem_EraseTag (state 2). */
+	if (block->next && block->next->free == 1) {
 #if defined(RAMCAST_NEXT_FIT)
 		/* The next header disappears into this block. */
 		if (ramcast_alloc_cursor == block->next)
@@ -391,7 +401,7 @@ bool ramcast_free_locked(void *ptr) {
 		block->next = block->next->next;
 		if (block->next) block->next->prev = block;
 	}
-	if (block->prev && block->prev->free) {
+	if (block->prev && block->prev->free == 1) {
 #if defined(RAMCAST_NEXT_FIT)
 		/* This header disappears into prev. */
 		if (ramcast_alloc_cursor == block)
@@ -498,6 +508,7 @@ RAMCAST_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
 	(void)label;
 	int dead_count = 0;
 	if (!(ramcast_dbg_flags & RAMCAST_DBG_CANARY)) return 0;
+	RAMCAST_LOCK();
 	ramcast_block_t *block = ramcast_fast_head;
 	while(block) {
 		if (!block->free && block->size >= RAMCAST_CANARY_SIZE) {
@@ -511,6 +522,7 @@ RAMCAST_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
 		}
 		block = block->next;
 	}
+	RAMCAST_UNLOCK();
 	return dead_count;
 }
 

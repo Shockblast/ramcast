@@ -117,7 +117,8 @@ static void test_T10(void) {
 	uint32_t abuf[65];
 	printf("  abuf=%p align=%lu\n", (void*)abuf,
 	       (unsigned long)((uintptr_t)abuf & 31));
-	Mem_Set32(abuf, 0xDEADBEEF, 65);
+	uint32_t *r32 = Mem_Set32(abuf, 0xDEADBEEF, 65);
+	CHECK(r32 == abuf, "Mem_Set32 returned advanced pointer instead of dest");
 	{
 		int shown = 0;
 		for (int i = 0; i < 65; i++) {
@@ -137,7 +138,8 @@ static void test_T10(void) {
 	 * word read would fault on SH-4). */
 	uint8_t raw[64 + 8];
 	fill_pattern(raw, sizeof(raw), 0x00);
-	Mem_Set32(raw + 1, 0xDEADBEEF, 4);
+	CHECK(Mem_Set32(raw + 1, 0xDEADBEEF, 4) == raw + 1,
+	      "misaligned Mem_Set32 return value mismatch");
 	CHECK(check_u32_stream(raw + 1, 0xDEADBEEF, 4), "byte stream mismatch");
 	CHECK(raw[0] == 0x00, "wrote before start");
 	CHECK(raw[1 + 16] == 0x00, "wrote past end");
@@ -194,13 +196,15 @@ static void test_T11(void) {
 static void test_T12(void) {
 	printf("T12: Mem_Set16 count=7 (packed + remainder) + odd dest...\n");
 	uint16_t abuf[7];
-	Mem_Set16(abuf, 0xBEEF, 7);
+	uint16_t *r16 = Mem_Set16(abuf, 0xBEEF, 7);
 	for (int i = 0; i < 7; i++)
 		CHECK(abuf[i] == 0xBEEF, "value mismatch");
+	CHECK(r16 == abuf, "Mem_Set16 returned advanced pointer instead of dest");
 	/* Odd dest: byte fallback, verified byte-wise. */
 	uint8_t raw[16 + 8];
 	fill_pattern(raw, sizeof(raw), 0x00);
-	Mem_Set16(raw + 3, 0xBEEF, 4);
+	CHECK(Mem_Set16(raw + 3, 0xBEEF, 4) == raw + 3,
+	      "odd-dest Mem_Set16 return value mismatch");
 	CHECK(check_u16_stream(raw + 3, 0xBEEF, 4), "byte stream mismatch");
 	CHECK(raw[2] == 0x00, "wrote before start");
 	CHECK(raw[3 + 8] == 0x00, "wrote past end");

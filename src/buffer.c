@@ -256,50 +256,76 @@ RAMCAST_ATTR_HOT int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size)
 	if (RAMCAST_UNLIKELY(!buf_valid(buf) || new_size == 0))
 		return -1;
 
+	RAMCAST_LOCK();
+
 	if (buf->type == RAMCAST_BUF_DYNAMIC) {
-		if (buf->max_size && new_size > buf->max_size)
+		if (buf->max_size && new_size > buf->max_size) {
+			RAMCAST_UNLOCK();
 			return -1;
+		}
 
 		void *new_data = Mem_Realloc(buf->data, new_size);
-		if (!new_data)
+		if (!new_data) {
+			RAMCAST_UNLOCK();
 			return -1;
+		}
 
 		buf->data = (uint8_t *)new_data;
 		buf->size = new_size;
 		buf->capacity = new_size;
+		RAMCAST_UNLOCK();
 		return 0;
 	}
 
-	if (RAMCAST_UNLIKELY(!buf->island || buf->island->magic != RAMCAST_ISLAND_MAGIC))
+	if (RAMCAST_UNLIKELY(!buf->island || buf->island->magic != RAMCAST_ISLAND_MAGIC ||
+	                     buf->epoch != buf->island->epoch)) {
+		RAMCAST_UNLOCK();
 		return -1;
+	}
 
 	/* A locked island blocks structural changes, including resize
 	 * (previously only Create/Destroy were blocked). */
-	if (RAMCAST_UNLIKELY(buf->island->locked))
+	if (RAMCAST_UNLIKELY(buf->island->locked)) {
+		RAMCAST_UNLOCK();
 		return -1;
+	}
 
 	if (new_size > buf->capacity) {
 		/* Only allow grow if this is the last buffer (ends at bump pointer) */
 		size_t header_sz = buf_header_size();
 		uint8_t *buf_end = (uint8_t *)buf + header_sz + buf->capacity;
 
-		if (buf_end != buf->island->base + buf->island->used)
+		if (buf_end != buf->island->base + buf->island->used) {
+			RAMCAST_UNLOCK();
 			return -1;
-		if (RAMCAST_UNLIKELY(new_size > (size_t)-1 - buf_canary_space() - 31))
+		}
+		if (RAMCAST_UNLIKELY(new_size > (size_t)-1 - buf_canary_space() - 31)) {
+			RAMCAST_UNLOCK();
 			return -1;
+		}
 		size_t new_capacity = RAMCAST_ALIGN_32(new_size + buf_canary_space());
 		size_t diff = new_capacity - buf->capacity;
 
-		if (diff > buf->island->size - buf->island->used)
+		if (diff > buf->island->size - buf->island->used) {
+			RAMCAST_UNLOCK();
 			return -1;
+		}
 
 		buf->island->used += diff;
 		buf->capacity = new_capacity;
 		buf->size = new_size;
+
+		/* The trailing debug canary moved with capacity, and the leak
+		 * tracker entry must report the new size. */
+		ramcast_debug_canary_set(buf->data, buf->capacity);
+		ramcast_debug_track_free(buf->data);
+		ramcast_debug_track_alloc(buf->data, buf->capacity, buf->tag,
+		                          __FILE__, __LINE__);
 	} else {
 		buf->size = new_size;
 	}
 
+	RAMCAST_UNLOCK();
 	return 0;
 }
 
@@ -440,14 +466,20 @@ void Mem_IslandLock(ramcast_island_t island)
 {
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC))
 		return;
-	island->locked = 1;
+	RAMCAST_LOCK();
+	if (island->magic == RAMCAST_ISLAND_MAGIC)
+		island->locked = 1;
+	RAMCAST_UNLOCK();
 }
 
 void Mem_IslandUnlock(ramcast_island_t island)
 {
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC))
 		return;
-	island->locked = 0;
+	RAMCAST_LOCK();
+	if (island->magic == RAMCAST_ISLAND_MAGIC)
+		island->locked = 0;
+	RAMCAST_UNLOCK();
 }
 
 void Mem_DumpBuffers(ramcast_island_t island)

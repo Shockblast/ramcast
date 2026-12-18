@@ -44,17 +44,33 @@ size_t ramcast_stack_margin = RAMCAST_DEFAULT_STACK_MARGIN;
 #define RAMCAST_INTERNAL_SIZE RAMCAST_KB(RAMCAST_INTERNAL_KB)
 
 void *ramcast_internal_alloc(size_t size, size_t align) {
-	if (RAMCAST_UNLIKELY(!ramcast_internal_base)) return NULL;
+	if (RAMCAST_UNLIKELY(!ramcast_internal_base || ramcast_internal_size == 0))
+		return NULL;
+	if (align == 0) align = 1;
+
+	RAMCAST_LOCK();
+	if (RAMCAST_UNLIKELY(ramcast_internal_used > ramcast_internal_size)) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 
 	uintptr_t ptr = (uintptr_t)ramcast_internal_base + ramcast_internal_used;
-	uintptr_t aligned = (ptr + align - 1) & ~(align - 1);
-	size_t padding = aligned - ptr;
-	size_t total = padding + size;
+	uintptr_t aligned = (ptr + align - 1) & ~(uintptr_t)(align - 1);
+	size_t padding = (size_t)(aligned - ptr);
 
-	if (RAMCAST_UNLIKELY(ramcast_internal_used + total > RAMCAST_INTERNAL_SIZE))
+	if (RAMCAST_UNLIKELY(padding > ramcast_internal_size ||
+	                     size > ramcast_internal_size - padding)) {
+		RAMCAST_UNLOCK();
 		return NULL;
+	}
+	size_t total = padding + size;
+	if (RAMCAST_UNLIKELY(ramcast_internal_used > ramcast_internal_size - total)) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 
 	ramcast_internal_used += total;
+	RAMCAST_UNLOCK();
 	return (void *)aligned;
 }
 
@@ -132,6 +148,15 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 		}
 	}
 
+	/* The pool must be a multiple of the cache line so island carving and
+	 * the internal-island carve at the top cannot overrun the reservation.
+	 * (Linux posix_memalign returns the requested size verbatim.) */
+	audit_size &= ~(size_t)(RAMCAST_CACHE_LINE - 1);
+	if (RAMCAST_UNLIKELY(audit_size < RAMCAST_KB(64))) {
+		RAMCAST_ERROR(1, "Mem_Init: Pool too small after alignment (size=%zu)\n", audit_size);
+		return;
+	}
+
 	ramcast_pool = (uint8_t *)audit_start;
 	ramcast_pool_total = audit_size;
 	ramcast_current_floor = ramcast_pool;
@@ -147,9 +172,13 @@ RAMCAST_ATTR_COLD void Mem_Init(const MemConfig *config) {
 	   internal universe is always valid on both platforms. */
 	if (!ramcast_internal_base) {
 		size_t internal_size = RAMCAST_INTERNAL_SIZE;
-		if (internal_size > ramcast_pool_total)
-			internal_size = ramcast_pool_total;
-		internal_size = RAMCAST_ALIGN_32(internal_size);
+		/* Never let the internal island consume the whole audited pool:
+		 * a small explicit pool with a large -DRAMCAST_INTERNAL_KB would
+		 * otherwise leave zero bytes for islands / the managed heap. */
+		size_t max_internal = ramcast_pool_total / 2;
+		if (internal_size > max_internal)
+			internal_size = max_internal;
+		internal_size &= ~(size_t)(RAMCAST_CACHE_LINE - 1);
 
 		uintptr_t base = (uintptr_t)ramcast_pool + ramcast_pool_total - internal_size;
 		ramcast_internal_base = (uint8_t *)base;
@@ -232,7 +261,8 @@ void RAMCAST_ATTR_HOT Mem_ZeroSQ(void *dest, size_t size) {
 }
 
 void * RAMCAST_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
-	if (RAMCAST_UNLIKELY(count == 0)) return dest;
+	void *orig = dest;
+	if (RAMCAST_UNLIKELY(count == 0)) return orig;
 	if (RAMCAST_UNLIKELY(((uintptr_t)dest & 3))) {
 		/* SH-4 faults on misaligned word stores (and the SQ path needs
 		 * 4B alignment): emit the value as a little-endian byte stream. */
@@ -244,7 +274,7 @@ void * RAMCAST_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 			b[3] = (uint8_t)(val >> 24);
 			b += 4;
 		}
-		return dest;
+		return orig;
 	}
 	size_t aligned_count = count & ~7u;
 	if (aligned_count > 0) {
@@ -256,13 +286,14 @@ void * RAMCAST_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 	while (count--) {
 		*p++ = val;
 	}
-	return dest;
+	return orig;
 }
 
 void *RAMCAST_ATTR_HOT Mem_Set16(void *dest, uint16_t val, size_t count) {
+	void *orig = dest;
 	uintptr_t addr = (uintptr_t)dest;
 
-	if (RAMCAST_UNLIKELY(count == 0)) return dest;
+	if (RAMCAST_UNLIKELY(count == 0)) return orig;
 	if (RAMCAST_UNLIKELY(addr & 1)) {
 		/* Odd address: word stores would fault on SH-4. Byte stream. */
 		uint8_t *b = (uint8_t *)dest;
@@ -271,7 +302,7 @@ void *RAMCAST_ATTR_HOT Mem_Set16(void *dest, uint16_t val, size_t count) {
 			b[1] = (uint8_t)(val >> 8);
 			b += 2;
 		}
-		return dest;
+		return orig;
 	}
 	/* Optimization: If aligned and enough count, pack to 32-bit and use Mem_Set32 */
 	if (count >= 4 && (addr & 1) == 0) {
@@ -297,7 +328,7 @@ void *RAMCAST_ATTR_HOT Mem_Set16(void *dest, uint16_t val, size_t count) {
 	while (count--) {
 		*p++ = val;
 	}
-	return dest;
+	return orig;
 }
 
 void *RAMCAST_ATTR_HOT Mem_Set8(void *dest, uint8_t val, size_t count) {
@@ -308,10 +339,12 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 	if (tag == RC_TAG_NONE) return;
 
 	/* Phase 1 (lock): collect managed blocks + islands with this tag.
+	 * Collected managed blocks are marked free == 2 ("erasing") while
+	 * unlocked so the allocator, Mem_Free and Mem_Realloc cannot reuse or
+	 * coalesce them before the wipe completes.
 	 * Phase 2 (no lock): SQ wipe. Wiping MBs with IRQ-off freezes
 	 * audio/PVR/scheduler, so never hold RAMCAST_LOCK across ZeroSQ.
-	 * Phase 3 (lock): free blocks that are still valid (a concurrent
-	 * free may have raced us during the unlock window). */
+	 * Phase 3 (lock): revalidate and release the erasing blocks. */
 	void *ptrs[RAMCAST_FREETAG_MAX_BATCH];
 	size_t sizes[RAMCAST_FREETAG_MAX_BATCH];
 	ramcast_island_t isls[RAMCAST_FREETAG_MAX_BATCH];
@@ -324,12 +357,14 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 	 * a single batch used to silently skip blocks beyond the cap.
 	 * Islands are collected once, on the first pass. */
 	for (;;) {
+	count = 0;
 	RAMCAST_LOCK();
 	ramcast_block_t *curr = ramcast_fast_head;
 	while (curr && count < RAMCAST_FREETAG_MAX_BATCH) {
-		if (!curr->free && curr->tag == tag) {
+		if (curr->free == 0 && curr->tag == tag) {
 			ptrs[count] = curr + 1;
 			sizes[count] = curr->size;
+			curr->free = 2; /* erasing: not allocatable/freeable */
 			count++;
 		}
 		curr = curr->next;
@@ -364,17 +399,16 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 
 	RAMCAST_LOCK();
 	for (int i = 0; i < count; i++) {
-		/* Revalidate: skip if freed/reused while unlocked. */
 		ramcast_block_t *b = (ramcast_block_t *)((uint8_t *)ptrs[i] - sizeof(ramcast_block_t));
 		if (!Mem_Owns(b) || !Mem_IsManaged(ptrs[i]))
 			continue;
-		if (b->magic != RAMCAST_BLOCK_MAGIC || b->free || b->tag != tag)
+		if (b->magic != RAMCAST_BLOCK_MAGIC || b->free != 2 || b->tag != tag)
 			continue;
-		/* Same pointer+tag but a different size means the block
-		 * was freed and reallocated during the unlocked window:
-		 * wiping/freeing with the stale size could overrun it. */
 		if (b->size != sizes[i])
 			continue;
+		/* Hand the block back to the normal free path (canary verify,
+		 * fill-dead, tracking, coalescing). */
+		b->free = 0;
 		ramcast_free_locked(ptrs[i]);
 	}
 	RAMCAST_UNLOCK();
@@ -391,11 +425,14 @@ void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
 }
 
 void RAMCAST_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {
-	/* On DC with SH4ZAM this is shz_memcpy32: a cached 32-byte copy,
-	 * NOT a Store Queue write. shz_memcpy32 requires 32B-aligned dest,
-	 * 8B-aligned src and 32B-multiple size; anything else falls back to
-	 * Mem_Copy (shz_memcpy on DC). VRAM/TA writes need a dedicated
-	 * shz_sq_memcpy32 path, not this routine. */
+	/* Requires 32B-aligned dest, 8B-aligned src and 32B-multiple size;
+	 * anything else falls back to Mem_Copy. On Dreamcast:
+	 *  - cacheable system RAM with SH4ZAM uses shz_memcpy32 (benchmarks
+	 *    show the cached copy beats SQ on cached RAM);
+	 *  - uncached/VRAM/TA destinations use the Store Queue (sh4zam
+	 *    shz_sq_memcpy32 under KOS sq_lock when linked, KOS sq_cpy
+	 *    otherwise).
+	 * On Linux: falls back to memcpy. */
 	if (RAMCAST_UNLIKELY(!dest || !src || (size & 31) ||
 	                ((uintptr_t)dest & 31) || ((uintptr_t)src & 7))) {
 		Mem_Copy(dest, src, size);

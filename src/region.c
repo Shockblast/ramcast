@@ -30,8 +30,7 @@ ramcast_region_t Mem_RegionCreate(ramcast_island_t island, const char *name,
 
 	if (!island || !base || size == 0 || !name)
 		return NULL;
-	if (ramcast_region_head == NULL)
-		ramcast_region_init();
+	RAMCAST_LOCK();
 
 	/* Pop a recycled node if one is available. */
 	r = region_free_head;
@@ -40,8 +39,10 @@ ramcast_region_t Mem_RegionCreate(ramcast_island_t island, const char *name,
 	if (!r)
 		r = (struct ramcast_region_s *)ramcast_internal_alloc(
 			sizeof(struct ramcast_region_s), 32);
-	if (!r)
+	if (!r) {
+		RAMCAST_UNLOCK();
 		return NULL;
+	}
 
 	memset(r, 0, sizeof(*r));
 	snprintf(r->name, sizeof(r->name), "%s", name);
@@ -57,6 +58,7 @@ ramcast_region_t Mem_RegionCreate(ramcast_island_t island, const char *name,
 		r->next->prev = r;
 	r->prev = NULL;
 	ramcast_region_head = r;
+	RAMCAST_UNLOCK();
 	return r;
 }
 
@@ -66,6 +68,11 @@ void Mem_RegionDestroy(ramcast_region_t region)
 
 	if (!r || r->magic != RAMCAST_REGION_MAGIC)
 		return;
+	RAMCAST_LOCK();
+	if (r->magic != RAMCAST_REGION_MAGIC) {
+		RAMCAST_UNLOCK();
+		return;
+	}
 	if (r->prev)
 		r->prev->next = r->next;
 	else
@@ -78,10 +85,12 @@ void Mem_RegionDestroy(ramcast_region_t region)
 	r->prev = NULL;
 	r->next = region_free_head;
 	region_free_head = r;
+	RAMCAST_UNLOCK();
 }
 
 void Mem_RegionClear(ramcast_island_t island)
 {
+	RAMCAST_LOCK();
 	struct ramcast_region_s *r = ramcast_region_head;
 	while (r) {
 		struct ramcast_region_s *n = r->next;
@@ -89,14 +98,18 @@ void Mem_RegionClear(ramcast_island_t island)
 			Mem_RegionDestroy(r);
 		r = n;
 	}
+	RAMCAST_UNLOCK();
 }
 
 ramcast_region_t Mem_RegionCommit(void *ptr, size_t bytes)
 {
-	struct ramcast_region_s *r = ramcast_region_head;
+	struct ramcast_region_s *r;
 	uint8_t *p = (uint8_t *)ptr;
+	RAMCAST_LOCK();
+	r = ramcast_region_head;
 	while (r) {
-		if (p >= r->base && p < r->base + r->size) {
+		if (r->magic == RAMCAST_REGION_MAGIC &&
+		    p >= r->base && p < r->base + r->size) {
 			/* `used` is a high-water mark: the highest offset
 			 * confirmed committed in this range. Clamp without
 			 * forming p+bytes (which could overflow). */
@@ -105,10 +118,12 @@ ramcast_region_t Mem_RegionCommit(void *ptr, size_t bytes)
 			size_t end_off = (size_t)(p - r->base) + span;
 			if (r->used < end_off)
 				r->used = end_off;
+			RAMCAST_UNLOCK();
 			return r;
 		}
 		r = r->next;
 	}
+	RAMCAST_UNLOCK();
 	return NULL;
 }
 
@@ -120,8 +135,10 @@ size_t Mem_RegionUsed(ramcast_region_t region)
 void Mem_RegionReset(ramcast_region_t region)
 {
 	struct ramcast_region_s *r = (struct ramcast_region_s *)region;
+	RAMCAST_LOCK();
 	if (r && r->magic == RAMCAST_REGION_MAGIC)
 		r->used = 0;
+	RAMCAST_UNLOCK();
 }
 
 size_t Mem_RegionSize(ramcast_region_t region)
@@ -136,11 +153,13 @@ const char *Mem_RegionName(ramcast_region_t region)
 
 ramcast_region_t Mem_RegionFirst(ramcast_island_t island)
 {
+	RAMCAST_LOCK();
 	struct ramcast_region_s *r = ramcast_region_head;
-	if (!island)
-		return ramcast_region_head;
-	while (r && r->island != island)
-		r = r->next;
+	if (island) {
+		while (r && r->island != island)
+			r = r->next;
+	}
+	RAMCAST_UNLOCK();
 	return r;
 }
 
@@ -149,11 +168,13 @@ ramcast_region_t Mem_RegionNext(ramcast_region_t region)
 	struct ramcast_region_s *r = (struct ramcast_region_s *)region;
 	if (!r)
 		return NULL;
+	RAMCAST_LOCK();
 	/* Filter by island like Mem_RegionFirst: the global list holds
 	 * regions from every island interleaved. */
 	struct ramcast_island_s *isl = r->island;
 	r = r->next;
 	while (r && (r->magic != RAMCAST_REGION_MAGIC || r->island != isl))
 		r = r->next;
+	RAMCAST_UNLOCK();
 	return r;
 }

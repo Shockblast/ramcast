@@ -79,7 +79,7 @@ void debug_crash_write(const char *trigger) {
 		int free_blocks = 0, used_blocks = 0;
 		ramcast_block_t *blk = ramcast_fast_head;
 		while (blk) {
-			if (blk->free) free_blocks++; else used_blocks++;
+			if (blk->free == 1) free_blocks++; else used_blocks++;
 			blk = blk->next;
 		}
 		debug_log_write(RC_DBG_INFO, __FILE__, __LINE__,

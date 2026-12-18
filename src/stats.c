@@ -96,7 +96,7 @@ RAMCAST_ATTR_COLD void Mem_GetStats(MemStats *stats) {
 		size_t largest_free = 0, total_free = 0;
 		ramcast_block_t *block = ramcast_fast_head;
 		while (block) {
-			if (block->free) {
+			if (block->free == 1) {
 				total_free += block->size;
 				if (block->size > largest_free)
 					largest_free = block->size;

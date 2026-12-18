@@ -26,12 +26,17 @@
 #  ifndef RAMCAST_LOG
 #    define RAMCAST_LOG(...) do { RAMCAST_PRINTF(__VA_ARGS__); } while(0)
 #  endif
-#  ifndef RAMCAST_ERROR
-#    define RAMCAST_ERROR(level, ...) do { RAMCAST_LOG(__VA_ARGS__); if (level == 1) abort(); } while(0)
-#  endif
 #else
-#  define RAMCAST_LOG(...) ((void)0)
-#  define RAMCAST_ERROR(level, ...) ((void)0)
+#  ifndef RAMCAST_LOG
+#    define RAMCAST_LOG(...) ((void)0)
+#  endif
+#endif
+
+/* Fatal consistency errors must never be compiled away just because logging
+ * is disabled: Mem_Check()/heap-magic checks rely on level 1 aborting. */
+#ifndef RAMCAST_ERROR
+#  define RAMCAST_ERROR(level, ...) \
+	do { RAMCAST_LOG(__VA_ARGS__); if ((level) == 1) abort(); } while (0)
 #endif
 
 void Mem_SetStackSafetyMargin(size_t size);
