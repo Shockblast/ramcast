@@ -113,6 +113,8 @@ void test_guards() {
 int main() {
 #ifdef PLATFORM_DREAMCAST
 	screen_init();
+	uint32_t sr_before;
+	__asm__ __volatile__("stc sr, %0" : "=r" (sr_before));
 #endif
 	printf("========== ramcast Unit Tests ==========\n");
 	
@@ -124,6 +126,15 @@ int main() {
 	test_foreign_ptr();
 	test_guards();
 	
+#ifdef PLATFORM_DREAMCAST
+	/* Lock regression: every public path must leave the recursive IRQ
+	 * depth at zero and restore the caller's interrupt mask. */
+	assert(ram_irq_depth == 0);
+	uint32_t sr_after;
+	__asm__ __volatile__("stc sr, %0" : "=r" (sr_after));
+	assert((sr_after & 0xF0) == (sr_before & 0xF0));
+#endif
+
 	printf("======================================\n");
 	printf("ALL TESTS PASSED SUCCESSFULLY!\n");
 	
