@@ -1,12 +1,25 @@
 #include <ramcast/ramcast.h>
+#include <string.h>
+#include <dc/memory.h>
+#include <dc/sq.h>
+#include <kos/cache.h>
 #include "sq.h"
 
-extern void ram_sq_flush_real(const void *addr);
+/* Cacheable P0/P1/P3 aliases vs uncached P2/P4. Dreamcast system RAM is
+ * normally accessed through P1 (0x8c...); VRAM, the TA FIFO and AICA RAM
+ * live in P2/P4 and do not need data-cache invalidation. */
+static RAMCAST_INLINE int dc_sq_range_is_cached(const void *p) {
+	uintptr_t area = (uintptr_t)p & 0xE0000000u;
+	return area != 0xA0000000u && area != 0xE0000000u;
+}
+
+static RAMCAST_INLINE void dc_sq_inval_if_cached(void *dest, size_t size) {
+	if (dc_sq_range_is_cached(dest))
+		dcache_inval_range((uintptr_t)dest, size);
+}
 
 void dc_mem_zero_sq(void *dest, size_t size) {
-	/* Head: bytes needed to reach 32B alignment (0 if already aligned).
-	 * The SQ burst below requires a 32B-aligned address; using the raw
-	 * misalignment as the count leaves dest unaligned and hangs/crashes. */
+	/* Head: bytes needed to reach 32B alignment (0 if already aligned). */
 	size_t misalign = (uintptr_t)dest & 31;
 	size_t head = misalign ? 32 - misalign : 0;
 	if (RAMCAST_UNLIKELY(head)) {
@@ -16,39 +29,26 @@ void dc_mem_zero_sq(void *dest, size_t size) {
 		size -= head;
 	}
 
-	/* Body: largest multiple of 32 */
+	/* Body: largest multiple of 32. KOS sq_clr() handles the QACR/MMU
+	 * setup, the SQ0/SQ1 traffic and per-burst refill (and serializes
+	 * against KOS PVR/audio SQ users through sq_mutex). */
 	size_t tail = size & 31;
 	size_t body = size - tail;
 
 	if (RAMCAST_LIKELY(body >= 64)) {
-		uint32_t old_qacr0 = RAMCAST_QACR0;
-		uint32_t old_qacr1 = RAMCAST_QACR1;
-
-		RAMCAST_QACR0 = RAMCAST_QACR_AREA_RAM;
-		RAMCAST_QACR1 = RAMCAST_QACR_AREA_RAM;
-
-		volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
-		size_t count = body >> 5;
-
-		d[0] = d[1] = d[2] = d[3] = 0;
-		d[4] = d[5] = d[6] = d[7] = 0;
-
-		uint8_t *ptr = (uint8_t *)dest;
-		while (count--) {
-			ram_sq_flush_real(ptr);
-			ptr += 32;
-		}
-
-		RAMCAST_BARRIER();
-		ram_cache_inval(dest, body);
-		RAMCAST_QACR0 = old_qacr0;
-		RAMCAST_QACR1 = old_qacr1;
-
-		dest = (uint8_t *)dest + body;
+		/* Discard any cached (possibly dirty) lines first: SQ writes
+		 * bypass the D-cache, and these full lines are overwritten. */
+		dc_sq_inval_if_cached(dest, body);
+		sq_clr(dest, body);
+		sq_wait();
 	} else if (RAMCAST_UNLIKELY(body)) {
 		memset(dest, 0, body);
-		dest = (uint8_t *)dest + body;
+	} else if (tail == 0) {
+		return;
 	}
+
+	if (body)
+		dest = (uint8_t *)dest + body;
 
 	if (RAMCAST_UNLIKELY(tail))
 		memset(dest, 0, tail);
@@ -56,35 +56,24 @@ void dc_mem_zero_sq(void *dest, size_t size) {
 
 void dc_mem_copy_sq(void *dest, const void *src, size_t size) {
 #if defined(WITH_SH4ZAM) && defined(__DREAMCAST__)
-	shz_memcpy32(dest, src, size);
-#else
-	uint32_t old_qacr0 = RAMCAST_QACR0;
-	uint32_t old_qacr1 = RAMCAST_QACR1;
-
-	RAMCAST_QACR0 = RAMCAST_QACR_AREA_RAM;
-	RAMCAST_QACR1 = RAMCAST_QACR_AREA_RAM;
-
-	volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
-	const uint32_t *s = (const uint32_t *)src;
-	size_t count = size >> 5;
-
-	uint8_t *ptr = (uint8_t *)dest;
-	while (count--) {
-		uint32_t r0 = s[0]; uint32_t r1 = s[1]; uint32_t r2 = s[2]; uint32_t r3 = s[3];
-		uint32_t r4 = s[4]; uint32_t r5 = s[5]; uint32_t r6 = s[6]; uint32_t r7 = s[7];
-
-		d[0] = r0; d[1] = r1; d[2] = r2; d[3] = r3;
-		d[4] = r4; d[5] = r5; d[6] = r6; d[7] = r7;
-
-		ram_sq_flush_real(ptr);
-		ptr += 32;
-		s += 8;
+	if (dc_sq_range_is_cached(dest)) {
+		/* Cached 32-byte copy. SH4ZAM benchmarks show this beats SQ
+		 * for cacheable system RAM (the SQ path pays cache
+		 * invalidation + mutex overhead). Non-cached targets (VRAM,
+		 * TA, etc.) still go through the Store Queue below. */
+		shz_memcpy32(dest, src, size);
+		return;
 	}
-
-	RAMCAST_BARRIER();
-	ram_cache_inval(dest, size);
-	RAMCAST_QACR0 = old_qacr0;
-	RAMCAST_QACR1 = old_qacr1;
+	uint32_t *d = sq_lock(dest);
+	shz_sq_memcpy32(d, src, size);
+	sq_unlock();
+	sq_wait();
+#else
+	/* KOS sq_cpy() handles QACR/MMU, source alignment and the 1 MiB
+	 * chunking limit when the MMU's 2 MiB SQ window is active. */
+	dc_sq_inval_if_cached(dest, size);
+	sq_cpy(dest, src, size);
+	sq_wait();
 #endif
 }
 
@@ -110,40 +99,18 @@ void dc_mem_set32_sq(void *dest, uint32_t val, size_t count) {
 	size_t body = count - tail;
 
 	if (RAMCAST_LIKELY(body >= 16)) {
-		size_t size = body << 2;
-		uint32_t old_qacr0 = RAMCAST_QACR0;
-		uint32_t old_qacr1 = RAMCAST_QACR1;
-
-		RAMCAST_QACR0 = RAMCAST_QACR_AREA_RAM;
-		RAMCAST_QACR1 = RAMCAST_QACR_AREA_RAM;
-
-		volatile uint32_t *d = (volatile uint32_t *)RAMCAST_SQ0;
-		size_t sq_count = size >> 5;
-
-		void *sq_start = dest;
-		uint8_t *ptr = (uint8_t *)dest;
-		while (sq_count--) {
-			/* Refill per burst (same pattern as dc_mem_copy_sq): the
-			 * queue contents must be valid at every PREF, not just
-			 * the first one. */
-			d[0] = d[1] = d[2] = d[3] = val;
-			d[4] = d[5] = d[6] = d[7] = val;
-			ram_sq_flush_real(ptr);
-			ptr += 32;
-		}
-
-		RAMCAST_BARRIER();
-		ram_cache_inval(sq_start, (size_t)(ptr - (uint8_t *)sq_start));
-		RAMCAST_QACR0 = old_qacr0;
-		RAMCAST_QACR1 = old_qacr1;
-
-		dest = (uint32_t *)ptr;
+		size_t bytes = body << 2;
+		dc_sq_inval_if_cached(dest, bytes);
+		sq_set32(dest, val, bytes);
+		sq_wait();
 	} else if (RAMCAST_UNLIKELY(body)) {
 		uint32_t *p = (uint32_t *)dest;
 		for (size_t i = 0; i < body; i++)
 			p[i] = val;
-		dest = (uint32_t *)dest + body;
 	}
+
+	if (body)
+		dest = (uint32_t *)dest + body;
 
 	if (RAMCAST_UNLIKELY(tail)) {
 		uint32_t *p = (uint32_t *)dest;

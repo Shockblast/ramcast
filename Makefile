@@ -104,8 +104,6 @@ LIB_C_OBJS_PLATFORM_LINUX := src/platform/linux/mem.o \
 # Default to Linux (no KOS needed)
 LIB_C_OBJS := $(LIB_C_OBJS_COMMON) $(LIB_C_OBJS_PLATFORM_LINUX)
 
-LIB_ASM_OBJS := src/platform/dreamcast/core.o
-
 # Build mode
 ifeq ($(BUILD),debug)
   OPT_CFLAGS := -O0 -g
@@ -176,8 +174,7 @@ PC32_LDFLAGS  := -m32 -pthread -L$(LIB_DIR) -lramcast_pc32
 # Objects
 # HW build: common + DC platform + ASM
 OBJS_HW    := $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS_COMMON)) \
-              $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS_PLATFORM_DC)) \
-              $(addprefix $(BUILD_HW)/,$(LIB_ASM_OBJS))
+              $(addprefix $(BUILD_HW)/,$(LIB_C_OBJS_PLATFORM_DC))
 # PC builds: common + Linux platform
 OBJS_PC    := $(addprefix $(BUILD_PC)/,$(LIB_C_OBJS_COMMON)) $(addprefix $(BUILD_PC)/,$(LIB_C_OBJS_PLATFORM_LINUX))
 OBJS_PC32  := $(addprefix $(BUILD_PC32)/,$(LIB_C_OBJS_COMMON)) $(addprefix $(BUILD_PC32)/,$(LIB_C_OBJS_PLATFORM_LINUX))
