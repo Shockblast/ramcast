@@ -55,6 +55,92 @@ void test_adaptive_fallback() {
 	printf("  ✓ Fallback successful (Primary -> Emergency)\n");
 }
 
+static void test_island_high_watermark() {
+	printf("Testing High-End Temporary Allocations...\n");
+
+	ramcast_island_t isl = Mem_CreateIsland("High", 4096, 40, ISL_STATIC);
+	assert(isl != NULL);
+	assert(isl->used == 0);
+	assert(isl->high == isl->size);
+	assert(Mem_IslandHighMark(isl) == 4096);
+
+	void *low = Mem_IslandAlloc(isl, 1024);
+	assert(low != NULL);
+	assert((uint8_t *)low == isl->base);
+	assert(Mem_IslandMark(isl) == 1024);
+
+	size_t mark0 = Mem_IslandHighMark(isl);
+	assert(mark0 == 4096);
+
+	void *high1 = Mem_IslandAllocHigh(isl, 512);
+	assert(high1 != NULL);
+	assert(((uintptr_t)high1 & 31) == 0);
+	assert((uint8_t *)high1 == isl->base + 4096 - 512);
+	assert(Mem_IslandHighMark(isl) == 3584);
+
+	void *high2 = Mem_IslandAllocHigh(isl, 256);
+	assert(high2 != NULL);
+	assert(((uintptr_t)high2 & 31) == 0);
+	assert((uint8_t *)high2 == isl->base + 3584 - 256);
+	assert((uint8_t *)high2 + 256 == (uint8_t *)high1);
+	assert(Mem_IslandHighMark(isl) == 3328);
+
+	/* Gap is [1024, 3328) = 2304 bytes. */
+	assert(Mem_IslandAlloc(isl, 2336) == NULL);
+	assert(Mem_IslandAllocHigh(isl, 2336) == NULL);
+
+	/* STATIC buffers respect the lowered `high` bound. */
+	ramcast_buffer_t buf = Mem_BufferCreate(isl, "buf", 64, 40);
+	assert(buf != NULL);
+	assert(Mem_BufferData(buf) != NULL);
+	assert((uint8_t *)Mem_BufferData(buf) + 64 <= (uint8_t *)high2);
+	assert(Mem_BufferCreate(isl, "too_big", 2304, 40) == NULL);
+
+	/* Stats report low bump + high-end temporaries. */
+	size_t used = Mem_IslandMark(isl);
+	MemStats st;
+	Mem_GetTagStats(&st, 40);
+	assert(st.total_ram == isl->size);
+	assert(st.total_used == used + (isl->size - isl->high));
+
+	/* HighRelease validates alignment, bounds and ordering. */
+	assert(Mem_IslandHighRelease(isl, mark0 + 1) == -1);
+	assert(Mem_IslandHighRelease(isl, 0) == -1);
+	assert(Mem_IslandHighRelease(isl, used - 32) == -1);
+	assert(Mem_IslandHighRelease(isl, used) == -1); /* < current high */
+
+	/* Restore all high-end temporaries; low bump/buffers stay intact. */
+	assert(Mem_IslandHighRelease(isl, mark0) == 0);
+	assert(Mem_IslandHighMark(isl) == 4096);
+	assert(Mem_IslandMark(isl) == used);
+	assert(Mem_BufferData(buf) != NULL);
+	assert(Mem_BufferSize(buf) == 64);
+
+	/* Reclaimed range is reusable. */
+	void *high3 = Mem_IslandAllocHigh(isl, isl->size - used);
+	assert(high3 != NULL);
+	assert(Mem_IslandHighMark(isl) == used);
+	assert(Mem_IslandAllocHigh(isl, 32) == NULL);
+	assert(Mem_IslandHighRelease(isl, mark0) == 0);
+
+	/* Clear resets both ends and invalidates buffers. */
+	Mem_ClearIsland(isl);
+	assert(isl->used == 0 && isl->high == isl->size);
+	assert(Mem_BufferData(buf) == NULL);
+
+	/* low release cannot grow into active high-end temporaries. */
+	assert(Mem_IslandAlloc(isl, 1024) != NULL);
+	assert(Mem_IslandAllocHigh(isl, 512) != NULL);
+	assert(Mem_IslandHighMark(isl) == 3584);
+	assert(Mem_IslandRelease(isl, 4096) == -1);
+	assert(Mem_IslandRelease(isl, 0) == 0);
+	assert(Mem_IslandHighMark(isl) == 3584);
+	assert(Mem_IslandHighRelease(isl, 4096) == 0);
+	assert(Mem_IslandHighMark(isl) == 4096);
+
+	printf("  ✓ High-end watermark checks passed\n");
+}
+
 void test_island_hardening() {
 	printf("Testing Island Hardening...\n");
 
@@ -99,6 +185,7 @@ int main() {
 	Mem_Init(&(MemConfig){0});
 	printf("========== ramcast Island Logic Tests ==========\n");
 	test_island_contiguity();
+	test_island_high_watermark();
 	test_adaptive_fallback();
 	test_island_hardening();
 	printf("==============================================\n");

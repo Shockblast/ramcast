@@ -85,7 +85,8 @@ void Mem_DebugSnapshot(const char *path)
 			tmp64 = (uint64_t)(uintptr_t)isl->base;
 			fwrite(&tmp64, sizeof(tmp64), 1, fp);
 			tmp64 = isl->size;  fwrite(&tmp64, sizeof(tmp64), 1, fp);
-			tmp64 = isl->used;  fwrite(&tmp64, sizeof(tmp64), 1, fp);
+			tmp64 = isl->used + (isl->size - isl->high);
+			fwrite(&tmp64, sizeof(tmp64), 1, fp);
 
 			tmp32 = (uint32_t)isl->tag;
 			fwrite(&tmp32, sizeof(tmp32), 1, fp);

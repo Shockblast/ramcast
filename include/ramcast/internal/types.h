@@ -62,6 +62,7 @@ struct ramcast_island_s {
 	uint8_t *base;
 	size_t size;
 	size_t used;
+	size_t high;   /* upper limit; high-end temporaries lower this */
 	int tag;
 	ramcast_strategy_t strategy;
 	ramcast_type_t type;

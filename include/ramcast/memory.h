@@ -73,6 +73,12 @@ void Mem_ClearIsland(ramcast_island_t island);
 void Mem_EraseIsland(ramcast_island_t island);
 size_t Mem_IslandMark(ramcast_island_t island);
 int Mem_IslandRelease(ramcast_island_t island, size_t mark);
+/* High-end temporary allocations inside a sequential island. They lower
+ * `high` (never `used`), do not touch named buffers/epoch, and are
+ * released by restoring the mark returned by Mem_IslandHighMark. */
+size_t Mem_IslandHighMark(ramcast_island_t island);
+void *Mem_IslandAllocHigh(ramcast_island_t island, size_t size);
+int Mem_IslandHighRelease(ramcast_island_t island, size_t mark);
 void Mem_SetFallback(ramcast_island_t primary, ramcast_island_t fallback);
 void Mem_DestroyIsland(ramcast_island_t island);
 /* Finds an island by name (e.g. "System" for the managed heap, to anchor

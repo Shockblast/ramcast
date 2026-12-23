@@ -41,6 +41,7 @@ RAMCAST_ATTR_COLD ramcast_island_t Mem_CreateIsland(const char *name, size_t siz
 	island->base = ramcast_current_floor + header_size + RAMCAST_ISLAND_GUARD_SIZE;
 	island->size = size;
 	island->used = 0;
+	island->high = size;
 	island->tag = tag;
 	island->strategy = MEM_STRATEGY_LINEAR;
 	island->type = type;
@@ -93,8 +94,8 @@ RAMCAST_ATTR_HOT void *Mem_IslandAlloc(ramcast_island_t island, size_t size) {
 	size = RAMCAST_ALIGN_32(size);
 
 	/* Size check (subtraction form avoids used + size overflow) */
-	if (RAMCAST_UNLIKELY(island->used > island->size ||
-	                     size > island->size - island->used)) {
+	if (RAMCAST_UNLIKELY(island->used > island->high ||
+	                     size > island->high - island->used)) {
 		/* Attempt fallback if configured. Log while holding the lock,
 		 * then unlock before recursing: the inner call takes the lock
 		 * itself; returning it directly would leak one level
@@ -107,7 +108,7 @@ RAMCAST_ATTR_HOT void *Mem_IslandAlloc(ramcast_island_t island, size_t size) {
 		}
 
 		RAMCAST_LOG("[RAMCAST ERROR] Island '%s' (Tag %d) is FULL! (%zu/%zu bytes used)\n", 
-				   island->name, island->tag, island->used, island->size);
+				   island->name, island->tag, island->used, island->high);
 		RAMCAST_UNLOCK();
 		return NULL;
 	}
@@ -197,6 +198,7 @@ RAMCAST_ATTR_HOT void Mem_ClearIsland(ramcast_island_t island) {
 
 	island->epoch++;
 	island->used = 0;
+	island->high = island->size;
 	island->buffer_head = NULL;
 	RAMCAST_UNLOCK();
 }
@@ -227,6 +229,7 @@ RAMCAST_ATTR_HOT void Mem_EraseIsland(ramcast_island_t island) {
 	    island->base == base && island->size == size) {
 		island->epoch++;
 		island->used = 0;
+		island->high = island->size;
 		island->buffer_head = NULL;
 	}
 	RAMCAST_UNLOCK();
@@ -345,20 +348,76 @@ RAMCAST_ATTR_HOT size_t Mem_IslandMark(ramcast_island_t island) {
 	return used;
 }
 
-RAMCAST_ATTR_HOT int Mem_IslandRelease(ramcast_island_t island, size_t mark) {
+RAMCAST_ATTR_HOT size_t Mem_IslandHighMark(ramcast_island_t island) {
+	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC))
+		return 0;
+	RAMCAST_LOCK();
+	size_t high = (island->magic == RAMCAST_ISLAND_MAGIC) ? island->high : 0;
+	RAMCAST_UNLOCK();
+	return high;
+}
+
+RAMCAST_ATTR_HOT void *Mem_IslandAllocHigh(ramcast_island_t island, size_t size) {
+	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC))
+		return NULL;
+	if (RAMCAST_UNLIKELY(size > (size_t)-1 - (RAMCAST_CACHE_LINE - 1)))
+		return NULL;
+	size = RAMCAST_ALIGN_32(size);
+
+	RAMCAST_LOCK();
+	if (RAMCAST_UNLIKELY(island->magic != RAMCAST_ISLAND_MAGIC ||
+	                     island->used > island->high ||
+	                     size > island->high - island->used)) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
+	island->high -= size;
+	void *ptr = island->base + island->high;
+	RAMCAST_UNLOCK();
+	return ptr;
+}
+
+RAMCAST_ATTR_HOT int Mem_IslandHighRelease(ramcast_island_t island, size_t mark) {
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC))
 		return -1;
 	RAMCAST_LOCK();
 	if (RAMCAST_UNLIKELY(island->magic != RAMCAST_ISLAND_MAGIC ||
 	                     mark > island->size ||
+	                     mark < island->used ||
+	                     mark < island->high ||
+	                     (mark & (RAMCAST_CACHE_LINE - 1)) != 0)) {
+		RAMCAST_UNLOCK();
+		return -1;
+	}
+	if (mark > island->high) {
+		if (ramcast_dbg_flags & RAMCAST_DBG_FILL) {
+			memset(island->base + island->high, 0xDD,
+			       mark - island->high);
+		}
+	}
+	/* Deliberately do NOT touch used/epoch/buffer_head: this only
+	 * releases the upper temporary range; named buffers from below
+	 * remain valid. */
+	island->high = mark;
+	RAMCAST_UNLOCK();
+	return 0;
+}
+
+RAMCAST_ATTR_HOT int Mem_IslandRelease(ramcast_island_t island, size_t mark) {
+	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC))
+		return -1;
+	RAMCAST_LOCK();
+	if (RAMCAST_UNLIKELY(island->magic != RAMCAST_ISLAND_MAGIC ||
+	                     mark > island->high ||
 	                     (mark & (RAMCAST_CACHE_LINE - 1)) != 0)) {
 		RAMCAST_UNLOCK();
 		return -1;
 	}
 	/* Rewind-only in practice (Hunk FreeToLowMark). Growing via release
-	 * is allowed if mark <= size but exposes uninitialized memory;
-	 * caller owns zeroing. Always bump epoch: buffer handles past mark
-	 * are stale, same contract as Clear/Erase (conservative). */
+	 * is allowed up to `high` (never into active high-end temporaries);
+	 * it exposes uninitialized memory, caller owns zeroing. Always bump
+	 * epoch: buffer handles past mark are stale, same contract as
+	 * Clear/Erase (conservative). */
 	island->used = mark;
 	island->epoch++; /* conservative: invalidates all buffer handles */
 	island->buffer_head = NULL;

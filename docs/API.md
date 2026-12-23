@@ -91,6 +91,55 @@ Carves out RAM as an independent pool.
 O(1) bump alloc from an island.
 - No headers, no fragmentation.
 - Individual blocks cannot be freed; reset the whole island.
+- Respects lower/upper bounds (`used <= high <= size`): fails (or tries
+  the fallback island) if the gap left by high-end temporaries is insufficient.
+
+### `size_t Mem_IslandMark(ramcast_island_t island)`
+Returns the current low bump offset (`used`), for use with
+`Mem_IslandRelease`. Returns 0 for an invalid island.
+
+### `int Mem_IslandRelease(ramcast_island_t island, size_t mark)`
+Rewinds the low bump pointer to `mark`. `mark` must be 32-byte aligned,
+`<= island->high` (never overlaps active high-end temporaries) and
+`>= 0`; growing past `used` is allowed up to `high` but exposes
+uninitialized memory (caller owns zeroing). Returns 0 on success, -1 on
+invalid arguments. Invalidates STATIC buffer handles via the epoch.
+Does not release high-end temporaries (use `Mem_IslandHighRelease`).
+
+### High-End Temporaries
+An island also supports temporary allocations from its top downward,
+without touching `used`, the epoch or the named-buffer list. This lets
+low long-lived data and transient workspace share one island:
+
+```c
+size_t mark = Mem_IslandHighMark(island);
+void *tmp = Mem_IslandAllocHigh(island, 64 * 1024);
+/* ... use tmp ... */
+Mem_IslandHighRelease(island, mark); /* restores upper range */
+```
+
+#### `size_t Mem_IslandHighMark(ramcast_island_t island)`
+Returns the current upper boundary (`high`; starts at `island->size` and
+decreases as high-end temporaries are allocated). Returns 0 for an
+invalid island.
+
+#### `void *Mem_IslandAllocHigh(ramcast_island_t island, size_t size)`
+Allocates 32-byte aligned `size` bytes from the top downward by lowering
+`high`. Returns NULL if invalid, `size` overflows, or the gap between
+`used` and `high` is insufficient. Does not touch `used`, `epoch` or
+STATIC buffers.
+
+#### `int Mem_IslandHighRelease(ramcast_island_t island, size_t mark)`
+Restores `high` to a `mark` obtained from `Mem_IslandHighMark` (LIFO /
+nested marks). Requires `mark` to be 32-byte aligned, `<= island->size`,
+`>= island->used`, and `>= island->high` (mark must not shrink capacity
+below the current boundary). Returns 0 on success, -1 on failure.
+Does not touch `used`, `epoch`, buffers or regions. When the debug
+companion fill flag is active, the released range is filled.
+
+`Mem_ClearIsland` / `Mem_EraseIsland` reset both `used` and `high`
+(`high = size`). Statistics (`Mem_GetStats`, `Mem_GetTagStats`,
+`Mem_Stats`) count high-end temporaries as used (`used + (size - high)`).
 
 ### `void Mem_ClearIsland(mem_island_t island)`
 Resets bump pointer to zero. Instant "free all". Does not wipe memory.
@@ -177,6 +226,9 @@ Buffer contract notes:
   new buffer — never touch a handle after clearing its island.
 - Plain `Mem_IslandAlloc` and buffers may be mixed in the same island;
   buffer enumeration follows the island's buffer list.
+- `Mem_IslandAllocHigh` / `Mem_IslandHighRelease` do not bump the epoch:
+  STATIC buffers below `high` stay valid while high-end temporaries are
+  allocated and released. Buffer creation/resize respects `high`.
 - `Mem_IslandLock` blocks Create, Destroy **and Resize** (STATIC).
 
 ### Navigation
@@ -307,8 +359,8 @@ under KOS `sq_lock`, or KOS `sq_cpy` without SH4ZAM). On Linux: memcpy.
 ### `void Mem_Stats(FILE *out, int level)`
 Prints formatted report: total RAM, islands, managed heap usage, fragmentation.
 
-Fields: `total_used` is payload in use (island `used` + allocated
-managed blocks); `total_reserved` is pool carved into islands
+Fields: `total_used` is payload in use (island `used` plus high-end
+temporary space `size - high` plus allocated managed blocks); `total_reserved` is pool carved into islands
 (headers, guards and unused island space included); `total_free` is
 pool still available to carve new islands. Reserved-but-unused island
 space is neither, so `total_used + total_free != total_ram`.

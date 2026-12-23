@@ -68,7 +68,8 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreate(ramcast_island_t island,
 	size_t capacity = RAMCAST_ALIGN_32(size + buf_canary_space());
 	size_t total = header_sz + capacity;
 
-	if (RAMCAST_UNLIKELY(total > island->size - island->used)) {
+	if (RAMCAST_UNLIKELY(island->used > island->high ||
+	                     total > island->high - island->used)) {
 		RAMCAST_UNLOCK();
 		return NULL;
 	}
@@ -304,7 +305,8 @@ RAMCAST_ATTR_HOT int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size)
 		size_t new_capacity = RAMCAST_ALIGN_32(new_size + buf_canary_space());
 		size_t diff = new_capacity - buf->capacity;
 
-		if (diff > buf->island->size - buf->island->used) {
+		if (buf->island->used > buf->island->high ||
+		    diff > buf->island->high - buf->island->used) {
 			RAMCAST_UNLOCK();
 			return -1;
 		}
