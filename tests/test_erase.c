@@ -42,11 +42,10 @@ void test_erase_logic() {
 		if(island_data[i] != 0) island_clean = 0;
 	}
 	printf("  Island memory wiped? %s\n", island_clean ? "YES ✅" : "NO ❌");
-	printf("  Island 'used' reset? %s\n", 0 == 0 ? "YES ✅" : "NO ❌");
+	printf("  Island 'used' reset? %s\n", island->used == 0 ? "YES ✅" : "NO ❌");
 
-	if(heap_clean && island_clean) {
-		printf("\nERASE LOGIC VERIFIED! No ghosts remaining.\n");
-	}
+	assert(heap_clean && island_clean && island->used == 0);
+	printf("\nERASE LOGIC VERIFIED! No ghosts remaining.\n");
 }
 
 /* More than one RAMCAST_FREETAG_MAX_BATCH (512) exercises the multi-batch
@@ -80,7 +79,7 @@ int main() {
 	test_erase_batches();
 	printf("==============================================\n");
 	
-	printf("\n[Infinite Loop for Log Reading]\n");
+	printf("\nTest complete.\n");
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_erase");
 	screen_halt();

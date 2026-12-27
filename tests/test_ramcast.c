@@ -92,6 +92,25 @@ void test_foreign_ptr() {
 	printf("  OK\n");
 }
 
+void test_realloc_in_place() {
+	printf("Testing Realloc in-place grow/shrink...\n");
+	void *a = Mem_Alloc(64);
+	assert(a != NULL);
+	void *b = Mem_Alloc(64);
+	assert(b != NULL);
+	Mem_Free(b);
+
+	void *a2 = Mem_Realloc(a, 256);
+	assert(a2 == a); /* grew into the adjacent free block */
+	assert(Mem_BlockSize(a2) >= 256);
+
+	void *shrunk = Mem_Realloc(a2, 32);
+	assert(shrunk == a2);
+	assert(Mem_BlockSize(shrunk) == 32); /* tail split back to the free list */
+	Mem_Free(shrunk);
+	printf("  OK\n");
+}
+
 void test_guards() {
 	printf("Testing Guards...\n");
 	mem_island_t island = Mem_CreateIsland("GuardTest", 1024, 200, ISL_STATIC);
@@ -124,6 +143,7 @@ int main() {
 	test_islands();
 	test_managed_heap();
 	test_foreign_ptr();
+	test_realloc_in_place();
 	test_guards();
 	
 #ifdef PLATFORM_DREAMCAST
@@ -138,7 +158,7 @@ int main() {
 	printf("======================================\n");
 	printf("ALL TESTS PASSED SUCCESSFULLY!\n");
 	
-	printf("\n[Infinite Loop for Log Reading]\n");
+	printf("\nTest complete.\n");
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_ramcast");
 	screen_halt();

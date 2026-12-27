@@ -71,6 +71,7 @@ struct ramcast_island_s {
 	int      buffer_mode;
 	int      locked;
 	ramcast_buffer_t buffer_head; /* STATIC buffers, creation order */
+	ramcast_buffer_t buffer_tail; /* tail of the STATIC buffer list */
 	struct ramcast_island_s *fallback;
 	struct ramcast_island_s *next;
 } RAMCAST_ALIGNAS_SIZE(32);
@@ -125,7 +126,8 @@ float mem_percentage(size_t part, size_t total);
 #define ramcast_format_size mem_format_size
 #define ramcast_percentage mem_percentage
 
-bool ramcast_free_locked(void *ptr);
+bool ramcast_free_locked(void *ptr, bool poison);
+void *ramcast_managed_alloc(size_t size, int tag);
 struct ramcast_island_s *ramcast_find_island_by_tag(int tag);
 void *ramcast_internal_alloc(size_t size, size_t align);
 

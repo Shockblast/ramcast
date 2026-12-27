@@ -23,7 +23,7 @@ typedef struct {
 } debug_tracker_slot_t;
 
 /* The slot table is allocated separately with a bucket count adapted
- * to the carved Internal Island size (see track.c): the default 16-32 KB
+ * to the carved Internal Island size (see track.c): the default 8 KB
  * internal island cannot fit 8192 buckets, so the tracker scales down and
  * reports the limit. bucket_count == 0 means tracking is unavailable. */
 typedef struct {
@@ -50,6 +50,7 @@ extern void       (*debug_log_callback)(int level, const char *msg);
 void debug_log_write(int level, const char *file, int line,
                      const char *fmt, ...);
 void debug_log_raw(const char *msg);
+void debug_log_close(void);
 
 void debug_canary_write(void *data, size_t alloc_size);
 int  debug_canary_check(const void *data, size_t alloc_size);

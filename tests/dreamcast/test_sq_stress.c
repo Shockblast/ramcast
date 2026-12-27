@@ -99,7 +99,7 @@ int main() {
 	run_sq_stress_test();
 	printf("==================================================\n");
 	
-	printf("\n[Infinite Loop for Log Reading]\n");
+	printf("\nTest complete.\n");
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_sq_stress");
 	screen_halt();

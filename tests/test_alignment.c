@@ -54,7 +54,7 @@ int main() {
 	test_alignment();
 	printf("============================================\n");
 	printf("ALIGNMENT VERIFIED FOR SH-4!\n");
-	printf("\n[Infinite Loop for Log Reading]\n");
+	printf("\nTest complete.\n");
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_alignment");
 	screen_halt();

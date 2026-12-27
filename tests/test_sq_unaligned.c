@@ -248,7 +248,7 @@ int main(void) {
 	else
 		printf("%d TEST(S) FAILED!\n", failures);
 
-	printf("\n[Infinite Loop for Log Reading]\n");
+	printf("\nTest complete.\n");
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(failures == 0, "test_sq_unaligned");
 	screen_halt();

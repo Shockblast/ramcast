@@ -65,6 +65,13 @@ ramcast_debug_track_free(void *ptr)
 
 RAMCAST_ATTR_COLD
 void __attribute__((weak))
+ramcast_debug_track_resize(void *ptr, size_t size)
+{
+	(void)ptr; (void)size;
+}
+
+RAMCAST_ATTR_COLD
+void __attribute__((weak))
 ramcast_debug_leak_dump(void)
 {
 }

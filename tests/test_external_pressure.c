@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
 	free(external_ptr);
 	print_kos_stats();
 
-	printf("Test complete. Spinning...\n");
+	printf("Test complete.\n");
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_external_pressure");
 	screen_halt();

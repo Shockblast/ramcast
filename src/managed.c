@@ -15,8 +15,6 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 		return NULL;
 	}
 	
-	/* Removed Mem_Check for performance in hot path */
-
 	if (size < RAMCAST_CACHE_LINE) size = RAMCAST_CACHE_LINE;
 
 	/* Guard both the canary addition and the alignment rounding against
@@ -40,29 +38,24 @@ static RAMCAST_ATTR_HOT void *Mem_AllocTaggedInternal(size_t size, int tag) {
 	/* Managed Allocator search (first-fit default; hybrid under
 	 * RAMCAST_NEXT_FIT).
 	 *
-	 * Pure next-fit (roving cursor) measured 5-330x faster than
-	 * first-fit on SH-4 in churn patterns (test_heap_bench.c), but
-	 * it scatters allocations across the whole heap and shatters
-	 * free space: after sustained churn no large block remains
-	 * allocatable despite megabytes free (external fragmentation
-	 * score 99/100 vs 3-5 for first-fit). So:
+	 * First-fit from the head gives deterministic packing with a large
+	 * contiguous tail, which long-running workloads tuned on small heaps
+	 * (Makroncast DC: 2.5 MB managed heap under precache churn) depend on
+	 * for transient allocs/realloc growths.
+	 *
+	 * RAMCAST_NEXT_FIT opts into a hybrid roving-cursor search:
 	 *   - Requests > 16 KB: best-fit full scan (smallest sufficient
 	 *     hole; large allocs are rare, so the scan cost is fine,
 	 *     and tightest-fit preserves large contiguous space).
-	 *   - Small requests: next-fit from the cursor, but pass 1 only
-	 *     looks at a 256-block window and only accepts holes no
-	 *     larger than max(4x request, 32 KB) — small allocations
-	 *     nibble small holes instead of splitting the big ones.
-	 *     Pass 2 (miss in window) accepts any sufficient block
-	 *     from the cursor with one wrap.
-	 * The default is first-fit from the head: deterministic packing from
-	 * the head with a large contiguous tail, which long-running workloads
-	 * tuned on small heaps (Makroncast DC: 2.5 MB managed heap under
-	 * precache churn) depend on for transient allocs/realloc growths.
-	 * RAMCAST_NEXT_FIT opts into the hybrid roving-cursor search above
-	 * (faster on synthetic churn patterns, but spreads allocations and
-	 * fragments the tail). The cursor is revalidated here and adjusted on
-	 * coalesce in ramcast_free_locked, because merging removes block
+	 *   - Small requests: bounded next-fit from the cursor. Pass 1
+	 *     looks at a 256-block window from the cursor, then 256 from
+	 *     the head, and accepts only holes no larger than
+	 *     max(4x request, 32 KB) so small allocations nibble small
+	 *     holes instead of splitting the big ones. Pass 2 accepts any
+	 *     sufficient block from the cursor with one wrap.
+	 * This is faster on synthetic churn patterns but spreads allocations
+	 * and fragments the tail. The cursor is revalidated here and adjusted
+	 * on coalesce in ramcast_free_locked, because merging removes block
 	 * headers. */
 	ramcast_block_t *best = NULL;
 #if defined(RAMCAST_NEXT_FIT)
@@ -247,6 +240,10 @@ RAMCAST_ATTR_MALLOC void *Mem_AllocTagged(size_t size, int tag) {
 	return Mem_AllocTaggedInternal(size, tag);
 }
 
+void *ramcast_managed_alloc(size_t size, int tag) {
+	return Mem_AllocTaggedInternal(size, tag);
+}
+
 RAMCAST_ATTR_MALLOC void *Mem_Alloc(size_t size) {
 	return Mem_AllocTaggedInternal(size, RC_TAG_NONE);
 }
@@ -269,10 +266,22 @@ RAMCAST_ATTR_MALLOC void *Mem_CallocTagged(size_t n, size_t size, int tag) {
 	return ptr;
 }
 
-RAMCAST_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size) {
+void *Mem_Realloc(void *ptr, size_t size) {
 	if (!ptr) return Mem_Alloc(size);
 	if (size == 0) {
 		Mem_Free(ptr);
+		return NULL;
+	}
+	if (RAMCAST_UNLIKELY(!ramcast_pool))
+		return NULL;
+	if (RAMCAST_UNLIKELY(size > (size_t)-1 - RAMCAST_CANARY_SIZE - (RAMCAST_CACHE_LINE - 1))) {
+		RAMCAST_LOG("Mem_Realloc: Size %zu too big!\n", size);
+		return NULL;
+	}
+
+	MANAGED_LOCK();
+	if (RAMCAST_UNLIKELY(!ramcast_fast_head)) {
+		MANAGED_UNLOCK();
 		return NULL;
 	}
 
@@ -285,53 +294,123 @@ RAMCAST_ATTR_MALLOC void *Mem_Realloc(void *ptr, size_t size) {
 	                     ((uintptr_t)ptr & (RAMCAST_CACHE_LINE - 1)))) {
 		struct ramcast_island_s *isl = ramcast_island_head;
 		while (isl) {
-			if ((uint8_t *)ptr >= isl->base && (uint8_t *)ptr < isl->base + isl->used) {
+			if (isl->magic == RAMCAST_ISLAND_MAGIC &&
+			    (uint8_t *)ptr >= isl->base &&
+			    (uint8_t *)ptr < isl->base + isl->used) {
 				RAMCAST_LOG("Mem_Realloc: Island pointer %p (island '%s') cannot be "
 				           "reallocated. Use managed heap for resizable allocations.\n",
 				           ptr, isl->name);
+				MANAGED_UNLOCK();
 				return NULL;
 			}
 			isl = isl->next;
 		}
 		RAMCAST_LOG("Mem_Realloc: Pointer %p is not a managed block.\n", ptr);
+		MANAGED_UNLOCK();
 		return NULL;
 	}
 
 	ramcast_block_t *block = (ramcast_block_t *)((uint8_t *)ptr - sizeof(ramcast_block_t));
-	if (block->magic != RAMCAST_BLOCK_MAGIC) {
+	if (RAMCAST_UNLIKELY(block->magic != RAMCAST_BLOCK_MAGIC)) {
 		RAMCAST_LOG("Mem_Realloc: Corrupt magic at %p!\n", ptr);
+		MANAGED_UNLOCK();
 		return NULL;
 	}
 	if (RAMCAST_UNLIKELY(block->free)) {
 		RAMCAST_LOG("Mem_Realloc: Pointer %p was already freed.\n", ptr);
-		return NULL;
-	}
-	if (RAMCAST_UNLIKELY(size > (size_t)-1 - RAMCAST_CANARY_SIZE)) {
-		RAMCAST_LOG("Mem_Realloc: Size %zu too big!\n", size);
+		MANAGED_UNLOCK();
 		return NULL;
 	}
 
 	/* block->size includes the trailing debug canary (when
 	 * RAMCAST_DBG_CANARY is enabled), so the usable data space is
-	 * block->size - canary. Only reuse the block if it can actually
-	 * hold `size` usable bytes; otherwise callers that write up to
-	 * `size` bytes would clobber the canary. */
+	 * block->size - canary. */
 	size_t canary = (ramcast_dbg_flags & RAMCAST_DBG_CANARY) ?
 	                RAMCAST_CANARY_SIZE : 0;
+	if (RAMCAST_UNLIKELY(block->size < canary)) {
+		MANAGED_UNLOCK();
+		return NULL;
+	}
+	size_t old_usable = block->size - canary;
+	size_t req = size < RAMCAST_CACHE_LINE ? RAMCAST_CACHE_LINE : size;
+	size_t need = RAMCAST_ALIGN_32(req + canary);
 
-	if (block->size >= size + canary) return ptr;
+	/* Shrink or same size: keep the block and split a large tail. */
+	if (block->size >= need) {
+		if (block->size > need + sizeof(ramcast_block_t) + RAMCAST_CACHE_LINE) {
+			ramcast_block_t *tail = (ramcast_block_t *)((uint8_t *)(block + 1) + need);
+			tail->size = block->size - need - sizeof(ramcast_block_t);
+			tail->next = block->next;
+			tail->prev = block;
+			tail->free = 1;
+			tail->tag = RC_TAG_NONE;
+			tail->magic = RAMCAST_BLOCK_MAGIC;
+			tail->sentinel = RAMCAST_BLOCK_SENTINEL;
+			if (tail->next)
+				tail->next->prev = tail;
+			block->next = tail;
+			block->size = need;
+			ramcast_debug_fill_dead((uint8_t *)(tail + 1), tail->size);
+			ramcast_debug_canary_set(ptr, block->size);
+			ramcast_debug_track_resize(ptr, block->size);
+		}
+		MANAGED_UNLOCK();
+		return ptr;
+	}
 
-	void *new_ptr = Mem_AllocTagged(size, block->tag);
-	if (!new_ptr) return NULL;
+	/* Grow in place when the next block is free. */
+	if (block->next && block->next->free == 1) {
+		size_t combined = block->size + sizeof(ramcast_block_t) + block->next->size;
+		if (combined >= need) {
+			ramcast_block_t *old_next = block->next;
+			block->size = combined;
+			block->next = old_next->next;
+			if (block->next)
+				block->next->prev = block;
+#if defined(RAMCAST_NEXT_FIT)
+			if (ramcast_alloc_cursor == old_next)
+				ramcast_alloc_cursor = block;
+#endif
+			if (block->size > need + sizeof(ramcast_block_t) + RAMCAST_CACHE_LINE) {
+				ramcast_block_t *tail = (ramcast_block_t *)((uint8_t *)(block + 1) + need);
+				tail->size = block->size - need - sizeof(ramcast_block_t);
+				tail->next = block->next;
+				tail->prev = block;
+				tail->free = 1;
+				tail->tag = RC_TAG_NONE;
+				tail->magic = RAMCAST_BLOCK_MAGIC;
+				tail->sentinel = RAMCAST_BLOCK_SENTINEL;
+				if (tail->next)
+					tail->next->prev = tail;
+				block->next = tail;
+				block->size = need;
+				ramcast_debug_fill_dead((uint8_t *)(tail + 1), tail->size);
+			}
+			if (size > old_usable)
+				Mem_Zero((uint8_t *)ptr + old_usable, size - old_usable);
+			ramcast_debug_canary_set(ptr, block->size);
+			ramcast_debug_track_resize(ptr, block->size);
+			MANAGED_UNLOCK();
+			return ptr;
+		}
+	}
+
+	int tag = block->tag;
+	void *new_ptr = ramcast_managed_alloc(size, tag);
+	if (!new_ptr) {
+		MANAGED_UNLOCK();
+		return NULL;
+	}
 
 	/* Copy only the usable bytes of the old block (skip the trailing
 	 * canary) and zero the remainder of the new block. */
-	size_t usable = block->size - canary;
-	Mem_Copy(new_ptr, ptr, usable);
-	if (size > usable) {
-		Mem_Zero((uint8_t *)new_ptr + usable, size - usable);
+	if (old_usable > 0)
+		Mem_Copy(new_ptr, ptr, old_usable);
+	if (size > old_usable) {
+		Mem_Zero((uint8_t *)new_ptr + old_usable, size - old_usable);
 	}
-	Mem_Free(ptr);
+	ramcast_free_locked(ptr, true);
+	MANAGED_UNLOCK();
 	return new_ptr;
 }
 
@@ -347,7 +426,7 @@ RAMCAST_ATTR_MALLOC char *Mem_StrDup(const char *str) {
 	return Mem_StrDupTagged(str, RC_TAG_NONE);
 }
 
-bool ramcast_free_locked(void *ptr) {
+bool ramcast_free_locked(void *ptr, bool poison) {
 	/* Sanity check: is this even in the managed heap? */
 	/* (Island allocations are NOT freed via Mem_Free) */
 	if (RAMCAST_UNLIKELY(!ramcast_fast_head || !ramcast_managed_heap_end)) return false;
@@ -363,8 +442,6 @@ bool ramcast_free_locked(void *ptr) {
 		return false;
 	}
 
-	/* Removed Mem_Check for performance in hot path */
-
 	ramcast_block_t *block = (ramcast_block_t *)ptr - 1;
 	/* Prefetch block metadata */
 	ram_pref(block);
@@ -374,16 +451,24 @@ bool ramcast_free_locked(void *ptr) {
 		return false;
 	}
 
-	ramcast_debug_canary_verify(ptr, block->size);
-
 	if (RAMCAST_UNLIKELY(block->free != 0)) {
 		/* free == 1: already freed; free == 2: being wiped by
-		 * Mem_EraseTag and not reusable/freeable until it finishes. */
+		 * Mem_EraseTag and not reusable/freeable until it finishes.
+		 * Check this before the canary: a freed block was poisoned,
+		 * so re-verifying its canary would misreport a double free as
+		 * a buffer overflow. */
 		return false;
 	}
 
+	ramcast_debug_canary_verify(ptr, block->size);
 	ramcast_debug_track_free(ptr);
-	ramcast_debug_fill_dead(ptr, block->size);
+	if (poison) {
+		size_t canary = (ramcast_dbg_flags & RAMCAST_DBG_CANARY) ?
+		                RAMCAST_CANARY_SIZE : 0;
+		size_t fill_size = block->size >= canary ? block->size - canary
+		                                         : block->size;
+		ramcast_debug_fill_dead(ptr, fill_size);
+	}
 
 	block->free = 1;
 	block->tag = RC_TAG_NONE;
@@ -414,43 +499,43 @@ bool ramcast_free_locked(void *ptr) {
 }
 
 void RAMCAST_ATTR_HOT Mem_Free(void *ptr) {
-	if (RAMCAST_UNLIKELY(!ptr)) return;
+	if (RAMCAST_UNLIKELY(!ptr || !ramcast_pool)) return;
 	MANAGED_LOCK();
-	ramcast_free_locked(ptr);
+	ramcast_free_locked(ptr, true);
 	MANAGED_UNLOCK();
 }
 
 size_t Mem_BlockSize(void *ptr) {
-	if (!ptr) return 0;
+	if (!ptr || !ramcast_pool) return 0;
 
+	MANAGED_LOCK();
 	/* Only managed block starts have a readable header at ptr-32.
 	 * Foreign/island pointers must not be dereferenced. */
 	if (!Mem_IsManaged(ptr) ||
-	    ((uintptr_t)ptr & (RAMCAST_CACHE_LINE - 1)))
+	    ((uintptr_t)ptr & (RAMCAST_CACHE_LINE - 1))) {
+		MANAGED_UNLOCK();
 		return 0;
+	}
 
 	/* Managed heap blocks have size in the header */
 	ramcast_block_t *block = (ramcast_block_t *)((uint8_t *)ptr - sizeof(ramcast_block_t));
+	size_t result = 0;
 	if (block->magic == RAMCAST_BLOCK_MAGIC && !block->free) {
 		/* block->size includes the trailing debug canary; return the
 		 * usable size, matching the documented contract
 		 * ("Returns usable size of a managed heap block"). */
 		size_t canary = (ramcast_dbg_flags & RAMCAST_DBG_CANARY) ?
 		                RAMCAST_CANARY_SIZE : 0;
-		return block->size - canary;
+		result = block->size >= canary ? block->size - canary : 0;
 	}
+	MANAGED_UNLOCK();
 
 	/* Island pointers: unknown size (bump allocator stores no per-block metadata) */
-	return 0;
+	return result;
 }
 
 void Mem_FreeTag(int tag) {
-	if (tag == RC_TAG_NONE) return;
-	
-	/* Audit heap integrity before massive free operation on PC */
-	#ifdef PLATFORM_LINUX
-	Mem_Check("Mem_FreeTag Entry");
-	#endif
+	if (tag == RC_TAG_NONE || !ramcast_pool) return;
 
 	MANAGED_LOCK();
 
@@ -492,7 +577,7 @@ void Mem_FreeTag(int tag) {
 			break;
 
 		for (int i = 0; i < count; i++) {
-			if (ramcast_free_locked(ptrs[i]))
+			if (ramcast_free_locked(ptrs[i], true))
 				freed_count++;
 		}
 	}

@@ -7,6 +7,12 @@ void debug_crash_write(const char *trigger) {
 	char label[128];
 	snprintf(label, sizeof(label), "CRASH DUMP (%s)", trigger);
 
+	int locked = 0;
+	if (ramcast_pool) {
+		RAMCAST_LOCK();
+		locked = 1;
+	}
+
 	debug_log_raw("\n========================================\n");
 	debug_log_write(RC_DBG_ERROR, __FILE__, __LINE__,
 	                "=== %s ===", label);
@@ -90,6 +96,8 @@ void debug_crash_write(const char *trigger) {
 	}
 
 	debug_log_raw("========================================\n\n");
+	if (locked)
+		RAMCAST_UNLOCK();
 }
 
 void ramcast_debug_crash_dump(const char *trigger) {

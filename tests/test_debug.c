@@ -108,6 +108,59 @@ static int test_buffer_static_resize_canary(void) {
 	assert(Mem_BufferSize(buf) == 128);
 	memset(Mem_BufferData(buf), 0x5A, 128);
 	Mem_BufferDestroy(buf); /* must not panic */
+
+	/* Capacity must exclude the canary tail: resizing to reported
+	 * capacity and writing all of it must stay inside user payload. */
+	ramcast_buffer_t cap = Mem_BufferCreate(isl, "cap", 100, 12);
+	assert(cap != NULL);
+	size_t usable = Mem_BufferCapacity(cap);
+	assert(usable >= 100);
+	assert(Mem_BufferResize(cap, usable) == 0);
+	assert(Mem_BufferSize(cap) == usable);
+	memset(Mem_BufferData(cap), 0x6B, usable);
+	Mem_BufferDestroy(cap); /* must not panic */
+	return 1;
+}
+
+static int test_realloc_in_place_debug(void) {
+	void *a = Mem_Alloc(64);
+	assert(a != NULL);
+	void *b = Mem_Alloc(64);
+	assert(b != NULL);
+	Mem_Free(b);
+
+	void *a2 = Mem_Realloc(a, 256);
+	assert(a2 == a);
+	assert(Mem_BlockSize(a2) >= 256);
+	memset(a2, 0x5A, 256);
+	assert(Mem_VerifyCanaries("realloc_grow") == 0);
+
+	void *s = Mem_Realloc(a2, 32);
+	assert(s == a2);
+	assert(Mem_BlockSize(s) >= 32);
+	memset(s, 0xA5, 32);
+	assert(Mem_VerifyCanaries("realloc_shrink") == 0);
+	Mem_Free(s);
+	return 1;
+}
+
+static int test_double_free_safe(void) {
+	void *p = Mem_Alloc(64);
+	assert(p != NULL);
+	Mem_Free(p);
+	Mem_Free(p); /* must be rejected as already free, not panic */
+	return 1;
+}
+
+static int test_erase_tag_debug_zero(void) {
+	const int tag = RC_TAG_USER_BASE + 77;
+	uint8_t *p = (uint8_t *)Mem_AllocTagged(256, tag);
+	assert(p != NULL);
+	memset(p, 0xAB, 256);
+	Mem_EraseTag(tag);
+	volatile uint8_t *vp = p;
+	for (int i = 0; i < 32; i++)
+		assert(vp[i] == 0);
 	return 1;
 }
 
@@ -134,11 +187,43 @@ static int test_leak_report_detects(void) {
 	leak_capture_len = 0; leak_capture[0] = '\0';
 	Mem_DebugLeakReport();
 	assert(strstr(leak_capture, "LEAK") != NULL);
+	assert(strstr(leak_capture, ".c:") != NULL); /* source location present */
 
 	Mem_Free(leak);
 	leak_capture_len = 0; leak_capture[0] = '\0';
 	Mem_DebugLeakReport();
 	assert(strstr(leak_capture, "LEAK #") == NULL);
+
+	Mem_SetDebugCallback(NULL);
+	return 1;
+}
+
+static int count_substr(const char *hay, const char *needle) {
+	int count = 0;
+	const char *p = hay;
+	while ((p = strstr(p, needle)) != NULL) {
+		count++;
+		p += strlen(needle);
+	}
+	return count;
+}
+
+/* DYNAMIC data must be tracked exactly once across resize/free. */
+static int test_dynamic_tracker_single(void) {
+	Mem_SetDebugCallback(capture_log_cb);
+
+	ramcast_buffer_t b = Mem_BufferCreateDynamic("dyn_track", 64, 512, 7);
+	assert(b != NULL);
+	assert(Mem_BufferResize(b, 512) == 0);
+
+	leak_capture_len = 0; leak_capture[0] = '\0';
+	Mem_DebugLeakReport();
+	assert(count_substr(leak_capture, "LEAK #") == 1);
+
+	Mem_BufferDestroy(b);
+	leak_capture_len = 0; leak_capture[0] = '\0';
+	Mem_DebugLeakReport();
+	assert(count_substr(leak_capture, "LEAK #") == 0);
 
 	Mem_SetDebugCallback(NULL);
 	return 1;
@@ -263,7 +348,14 @@ int main(void) {
 	RAMCAST_LOG("   PASSED\n");
 	assert(test_buffer_static_resize_canary());
 	RAMCAST_LOG("   PASSED\n");
+	assert(test_realloc_in_place_debug());
+	RAMCAST_LOG("   PASSED\n");
+	assert(test_double_free_safe());
+	RAMCAST_LOG("   PASSED\n");
+	assert(test_erase_tag_debug_zero());
+	RAMCAST_LOG("   PASSED\n");
 	assert(test_leak_report_detects());
+	assert(test_dynamic_tracker_single());
 	RAMCAST_LOG("   PASSED\n");
 
 	RAMCAST_LOG("4. test_guard_verification...\n");

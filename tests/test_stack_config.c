@@ -37,7 +37,7 @@ int main() {
 	printf("======================================\n");
 	printf("STACK CONFIG TEST PASSED!\n");
 	
-	printf("\n[Infinite Loop for Log Reading]\n");
+	printf("\nTest complete.\n");
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_stack_config");
 	screen_halt();

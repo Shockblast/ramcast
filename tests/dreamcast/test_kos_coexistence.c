@@ -486,7 +486,7 @@ int main(void) {
     sim_gldc_free();
 #endif
 
-    printf("[Infinite Loop for Log Reading]\n");
+    printf("Test complete.\n");
 #ifdef PLATFORM_DREAMCAST
     screen_verdict(warn_count == 0 && managed_fails == 0 && hunk_fails == 0,
                    "test_kos_coexistence");

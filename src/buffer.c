@@ -98,10 +98,10 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreate(ramcast_island_t island,
 	 * allocations or destroying the first buffer. */
 	if (!island->buffer_head) {
 		island->buffer_head = buf;
+		island->buffer_tail = buf;
 	} else {
-		ramcast_buffer_t tail = island->buffer_head;
-		while (tail->next) tail = tail->next;
-		tail->next = buf;
+		island->buffer_tail->next = buf;
+		island->buffer_tail = buf;
 	}
 
 	island->used += total;
@@ -109,7 +109,8 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreate(ramcast_island_t island,
 	ramcast_debug_fill_init(buf->data, buf->size);
 	/* Canary lives at capacity-4, in the reserved tail space. */
 	ramcast_debug_canary_set(buf->data, buf->capacity);
-	ramcast_debug_track_alloc(buf->data, buf->capacity, tag, __FILE__, __LINE__);
+	ramcast_debug_track_alloc(buf->data,
+		buf->capacity - buf_canary_space(), tag, __FILE__, __LINE__);
 
 	RAMCAST_UNLOCK();
 	return buf;
@@ -137,7 +138,11 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreateDynamic(const char *name,
 
 	memset(buf, 0, sizeof(*buf));
 
-	buf->data = Mem_AllocTagged(initial_size, tag);
+	/* DYNAMIC data must live on the managed heap even if `tag` also
+	 * names an island (Mem_AllocTagged would route to the island, which
+	 * cannot be reallocated or freed per block). The managed allocator
+	 * applies fill/canary/tracking to the data block. */
+	buf->data = ramcast_managed_alloc(initial_size, tag);
 	if (RAMCAST_UNLIKELY(!buf->data)) {
 		/* Recycle the header instead of losing it in the bump pool. */
 		RAMCAST_LOCK();
@@ -163,13 +168,6 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferCreateDynamic(const char *name,
 	buf->next = dynamic_buffers_head;
 	dynamic_buffers_head = buf;
 	RAMCAST_UNLOCK();
-
-	ramcast_debug_fill_init(buf->data, buf->size);
-	/* No canary_set here: the managed allocator already placed one
-	 * at the end of the block (outside the user payload), and
-	 * Mem_Free verifies it. A second canary at data[size-4] sat
-	 * inside the payload and aborted legitimate full-size use. */
-	ramcast_debug_track_alloc(buf->data, buf->capacity, tag, __FILE__, __LINE__);
 
 	return buf;
 }
@@ -199,6 +197,8 @@ RAMCAST_ATTR_HOT size_t Mem_BufferCapacity(ramcast_buffer_t buf)
 {
 	if (RAMCAST_UNLIKELY(!buf_valid(buf)))
 		return 0;
+	if (buf->type == RAMCAST_BUF_STATIC)
+		return buf->capacity - buf_canary_space();
 	return buf->capacity;
 }
 
@@ -289,7 +289,7 @@ RAMCAST_ATTR_HOT int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size)
 		return -1;
 	}
 
-	if (new_size > buf->capacity) {
+	if (new_size > buf->capacity - buf_canary_space()) {
 		/* Only allow grow if this is the last buffer (ends at bump pointer) */
 		size_t header_sz = buf_header_size();
 		uint8_t *buf_end = (uint8_t *)buf + header_sz + buf->capacity;
@@ -316,11 +316,12 @@ RAMCAST_ATTR_HOT int Mem_BufferResize(ramcast_buffer_t buf, size_t new_size)
 		buf->size = new_size;
 
 		/* The trailing debug canary moved with capacity, and the leak
-		 * tracker entry must report the new size. */
+		 * tracker entry must report the new usable capacity. */
 		ramcast_debug_canary_set(buf->data, buf->capacity);
 		ramcast_debug_track_free(buf->data);
-		ramcast_debug_track_alloc(buf->data, buf->capacity, buf->tag,
-		                          __FILE__, __LINE__);
+		ramcast_debug_track_alloc(buf->data,
+			buf->capacity - buf_canary_space(), buf->tag,
+			__FILE__, __LINE__);
 	} else {
 		buf->size = new_size;
 	}
@@ -349,10 +350,16 @@ RAMCAST_ATTR_HOT void Mem_BufferDestroy(ramcast_buffer_t buf)
 		/* Unlink from the island buffer list. */
 		{
 			ramcast_buffer_t *link = &buf->island->buffer_head;
-			while (*link && *link != buf)
+			ramcast_buffer_t prev = NULL;
+			while (*link && *link != buf) {
+				prev = *link;
 				link = &(*link)->next;
-			if (*link == buf)
+			}
+			if (*link == buf) {
 				*link = buf->next;
+				if (buf->island->buffer_tail == buf)
+					buf->island->buffer_tail = prev;
+			}
 		}
 
 		{
@@ -376,8 +383,7 @@ RAMCAST_ATTR_HOT void Mem_BufferDestroy(ramcast_buffer_t buf)
 		RAMCAST_UNLOCK();
 	} else {
 		/* Unlink from the dynamic list first so dumps stop seeing it.
-		 * The data canary is owned by the managed allocator and is
-		 * verified by Mem_Free against the block size. */
+		 * Mem_Free handles fill/canary/tracking for the data block. */
 		RAMCAST_LOCK();
 		ramcast_buffer_t *link = &dynamic_buffers_head;
 		while (*link) {
@@ -389,9 +395,6 @@ RAMCAST_ATTR_HOT void Mem_BufferDestroy(ramcast_buffer_t buf)
 		}
 		buf->next = NULL;
 		RAMCAST_UNLOCK();
-
-		ramcast_debug_fill_dead(buf->data, buf->capacity);
-		ramcast_debug_track_free(buf->data);
 
 		if (buf->data) {
 			Mem_Free(buf->data);
@@ -438,11 +441,18 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferNext(ramcast_buffer_t buf)
 RAMCAST_ATTR_HOT int Mem_BufferCount(ramcast_island_t island)
 {
 	int count = 0;
-	ramcast_buffer_t buf = Mem_BufferFirst(island);
-	while (buf) {
-		count++;
-		buf = Mem_BufferNext(buf);
+	RAMCAST_LOCK();
+	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC ||
+	    !island->buffer_mode || !island->buffer_head)) {
+		RAMCAST_UNLOCK();
+		return 0;
 	}
+	ramcast_buffer_t buf = island->buffer_head;
+	while (buf && buf_valid(buf)) {
+		count++;
+		buf = buf->next;
+	}
+	RAMCAST_UNLOCK();
 	return count;
 }
 
@@ -452,13 +462,22 @@ RAMCAST_ATTR_HOT ramcast_buffer_t Mem_BufferFind(ramcast_island_t island,
 	if (RAMCAST_UNLIKELY(!name))
 		return NULL;
 
-	ramcast_buffer_t buf = Mem_BufferFirst(island);
-	while (buf) {
-		if (buf->name[0] && strncmp(buf->name, name,
-			RAMCAST_BUFFER_NAME_LEN) == 0)
-			return buf;
-		buf = Mem_BufferNext(buf);
+	RAMCAST_LOCK();
+	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC ||
+	    !island->buffer_mode || !island->buffer_head)) {
+		RAMCAST_UNLOCK();
+		return NULL;
 	}
+	ramcast_buffer_t buf = island->buffer_head;
+	while (buf && buf_valid(buf)) {
+		if (buf->name[0] && strncmp(buf->name, name,
+			RAMCAST_BUFFER_NAME_LEN) == 0) {
+			RAMCAST_UNLOCK();
+			return buf;
+		}
+		buf = buf->next;
+	}
+	RAMCAST_UNLOCK();
 	return NULL;
 }
 
@@ -484,25 +503,35 @@ void Mem_IslandUnlock(ramcast_island_t island)
 
 void Mem_DumpBuffers(ramcast_island_t island)
 {
-	if (RAMCAST_UNLIKELY(!island || !island->buffer_mode))
+	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC ||
+	    !island->buffer_mode))
 		return;
 
-	ramcast_buffer_t buf = Mem_BufferFirst(island);
-	while (buf) {
+	RAMCAST_LOCK();
+	if (island->magic != RAMCAST_ISLAND_MAGIC || !island->buffer_mode) {
+		RAMCAST_UNLOCK();
+		return;
+	}
+	ramcast_buffer_t buf = island->buffer_head;
+	while (buf && buf_valid(buf)) {
 		RAMCAST_LOG("  [BUF] '%-32s' tag=%d type=%s size=%s cap=%s\n",
 			buf->name, buf->tag,
 			buf->type == RAMCAST_BUF_STATIC ? "STATIC" : "DYNAMIC",
 			mem_format_size(buf->size),
-			mem_format_size(buf->capacity));
-		buf = Mem_BufferNext(buf);
+			mem_format_size(Mem_BufferCapacity(buf)));
+		buf = buf->next;
 	}
+	RAMCAST_UNLOCK();
 }
 
 void Mem_DumpAllBuffers(void)
 {
+	if (!ramcast_pool) return;
+
+	RAMCAST_LOCK();
 	struct ramcast_island_s *isl = ramcast_island_head;
 	while (isl) {
-		if (isl->buffer_mode) {
+		if (isl->magic == RAMCAST_ISLAND_MAGIC && isl->buffer_mode) {
 			RAMCAST_LOG("Island '%s' buffers:\n", isl->name);
 			Mem_DumpBuffers(isl);
 		}
@@ -523,4 +552,5 @@ void Mem_DumpAllBuffers(void)
 		}
 		buf = buf->next;
 	}
+	RAMCAST_UNLOCK();
 }

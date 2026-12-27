@@ -30,7 +30,7 @@ fallback, not a synchronization mechanism.
 ### `void *Mem_Alloc(size_t size)`
 malloc replacement. Returns 32-byte aligned memory.
 - Tag: `RC_TAG_NONE`.
-- Complexity: O(N) first-fit.
+- Complexity: O(N) first-fit by default; `RAMCAST_NEXT_FIT` enables the hybrid roving-cursor search.
 
 ### `void *Mem_AllocTagged(size_t size, int tag)`
 Allocates with a tag for bulk operations.
@@ -49,7 +49,9 @@ Allocate + zero-initialize (overflow-checked, returns NULL on overflow).
 Tagged allocate + zero-initialize (overflow-checked).
 
 ### `void *Mem_Realloc(void *ptr, size_t size)`
-Resize allocation. Copies old data. Returns NULL for island pointers.
+Resize a managed allocation. Grows in place into an adjacent free block when
+possible and splits a large tail on shrink; otherwise copies old data to a new
+managed block. Returns NULL for island pointers (old pointer preserved).
 
 ### `void Mem_Free(void *ptr)`
 Frees managed heap block. Validates magic + canary, coalesces neighbors.
@@ -185,7 +187,8 @@ Creates a fixed-size buffer inside an island. Returns NULL if no space.
 ### DYNAMIC Buffers (Managed-heap-backed)
 
 #### `ramcast_buffer_t Mem_BufferCreateDynamic(const char *name, size_t initial_size, size_t max_size, int tag)`
-Creates a resizable buffer backed by the managed heap.
+Creates a resizable buffer backed by the managed heap (tag never routes its
+data to an island).
 - Header lives in Internal Island.
 - `max_size`: hard limit for growth. 0 = unlimited.
 
@@ -195,6 +198,9 @@ Creates a resizable buffer backed by the managed heap.
 #### `const char *Mem_BufferName(ramcast_buffer_t buf)`
 #### `size_t Mem_BufferSize(ramcast_buffer_t buf)`
 #### `size_t Mem_BufferCapacity(ramcast_buffer_t buf)`
+Usable capacity of the buffer. For STATIC buffers this excludes the debug
+canary tail reserved outside the user payload.
+
 #### `int Mem_BufferTag(ramcast_buffer_t buf)`
 #### `ramcast_buf_type_t Mem_BufferType(ramcast_buffer_t buf)`
 #### `ramcast_island_t Mem_BufferIsland(ramcast_buffer_t buf)`
@@ -215,7 +221,7 @@ Fills the buffer with a byte pattern.
 Resizes buffer. DYNAMIC: always works (up to max_size). STATIC: only if buffer is the last one in the island. Returns 0 on success, -1 on failure.
 
 #### `void Mem_BufferDestroy(ramcast_buffer_t buf)`
-Destroys buffer. STATIC: marks invalid; if it's the last buffer, bumps pointer back. DYNAMIC: frees managed heap memory and recycles its header, so create/destroy cycles do not exhaust the Internal Island.
+Destroys buffer. STATIC: marks invalid; if it's the last buffer, bumps pointer back. DYNAMIC: frees managed heap memory (always managed, even if the tag names an island) and recycles its header, so create/destroy cycles do not exhaust the Internal Island.
 
 Buffer contract notes:
 
@@ -400,7 +406,7 @@ Scans all managed blocks for dead canaries. Returns count of corrupted blocks.
 ## Debug Companion (`libramcast_debug`)
 
 Activated at link time: `-Wl,--whole-archive -lramcast_debug_pc -Wl,--no-whole-archive -lramcast_pc`.
-All functions in this section are no-ops when the debug library is not linked.
+The internal hooks are weak no-ops in the base library. The public debug API requires linking `libramcast_debug`; `Mem_DebugSnapshot` is the only public debug function that also has a weak no-op stub in the base library.
 
 ### Log Levels
 ```c
@@ -432,7 +438,7 @@ Install a custom log handler. Called for every log message.
 Full heap integrity scan with logging. Calls `Mem_Check` internally.
 
 ### `void Mem_DebugLeakReport(void)`
-Lists all unfreed allocations with tag, size, `__FILE__:__LINE__` of allocation site. Uses an internal hash table sized to fit the Internal Island (8192 slots with `RAMCAST_INTERNAL_KB=512`, fewer with a warning otherwise; if it does not fit at all the report says tracking is DISABLED rather than "no leaks").
+Lists all unfreed allocations with tag, size and the source location recorded by the debug hook (currently the internal allocation call site). Uses an internal hash table sized to fit the Internal Island (8192 slots with `RAMCAST_INTERNAL_KB=512`, fewer with a warning otherwise; if it does not fit at all the report says tracking is DISABLED rather than "no leaks").
 
 ### `void Mem_DebugCanaryReport(void)`
 Scans all managed blocks for dead canaries and reports them.
@@ -441,12 +447,11 @@ Scans all managed blocks for dead canaries and reports them.
 Prints complete snapshot: pool info, all islands, managed heap summary, block counts, fragmentation. Useful for post-mortem analysis.
 
 ### `void Mem_DebugSnapshot(const char *path)`
-Writes a binary snapshot of ramcast metadata (pool layout, islands,
-buffers, managed-heap bounds) for offline inspection. It does not
-contain heap/island memory contents.
-**PC only** (Dreamcast pending).
-- File format: `"RCMP"` magic header + section-based (pool, islands, buffers, managed heap).
-- Requires debug companion linked.
+Writes a binary snapshot of ramcast metadata (pool layout, internal
+island, islands, buffers, managed-heap bounds) for offline inspection.
+It does not contain heap/island memory contents.
+- File format: `"RCMP"` magic header + section-based (pool, internal island, islands, buffers, managed heap).
+- Uses stdio file I/O (available in PC and Dreamcast debug builds).
 - Weak stub in base library (no-op without debug companion).
 
 ### Debug Features Table

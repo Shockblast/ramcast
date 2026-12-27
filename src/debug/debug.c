@@ -36,6 +36,11 @@ void Mem_DebugCheck(void) {
 }
 
 void Mem_DebugLeakReport(void) {
+	int locked = 0;
+	if (ramcast_pool) {
+		RAMCAST_LOCK();
+		locked = 1;
+	}
 	if (!debug_tracker || !debug_tracker->slots || !debug_tracker->bucket_count) {
 		debug_log_raw("Leak tracking DISABLED (tracker unavailable; "
 		              "rebuild with RAMCAST_INTERNAL_KB=512).\n");
@@ -44,6 +49,8 @@ void Mem_DebugLeakReport(void) {
 	} else {
 		debug_log_raw("No leaks detected (tracker empty).\n");
 	}
+	if (locked)
+		RAMCAST_UNLOCK();
 }
 
 void Mem_DebugCanaryReport(void) {
@@ -70,12 +77,20 @@ void ramcast_debug_lifecycle_init(void) {
 #endif
 
 	debug_log_raw("\n=== libramcast_debug: enabled ===\n");
-	debug_log_raw("   canary  + guard  + fill  + track  + logging\n\n");
+	if (debug_tracker)
+		debug_log_raw("   canary  + guard  + fill  + track  + logging\n\n");
+	else
+		debug_log_raw("   canary  + guard  + fill  + logging  (leak tracker DISABLED)\n\n");
 }
 
 void ramcast_debug_lifecycle_shutdown(void) {
 	if (!debug_tracker) return;
 
+	int locked = 0;
+	if (ramcast_pool) {
+		RAMCAST_LOCK();
+		locked = 1;
+	}
 	debug_log_raw("\n=== libramcast_debug: shutdown ===\n");
 
 	if (debug_tracker->entry_count > 0) {
@@ -83,4 +98,7 @@ void ramcast_debug_lifecycle_shutdown(void) {
 	}
 
 	debug_tracker_destroy();
+	debug_log_close();
+	if (locked)
+		RAMCAST_UNLOCK();
 }

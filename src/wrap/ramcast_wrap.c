@@ -110,7 +110,7 @@ __wrap_calloc(size_t nmemb, size_t size)
 	return Mem_CallocTagged(nmemb, size, g_wrap_tag);
 }
 
-RAMCAST_ATTR_MALLOC void *
+void *
 __wrap_realloc(void *ptr, size_t size)
 {
 	if (!ptr) {

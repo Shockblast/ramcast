@@ -3,8 +3,6 @@
 
 #include <stddef.h>
 
-#define RAMCAST_MAX_SINGLE_ALLOC_MB   8
-
 #define RAMCAST_DEFAULT_SYSTEM_HEAP_SIZE (4 * 1024 * 1024)
 
 #define RAMCAST_FREETAG_MAX_BATCH 512

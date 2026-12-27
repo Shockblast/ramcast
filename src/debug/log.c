@@ -5,6 +5,9 @@
 #include <ramcast/ramcast.h>
 #include "debug_internal.h"
 
+static FILE *debug_log_stream = NULL;
+static char debug_log_stream_path[256] = {0};
+
 void debug_log_write(int level, const char *file, int line,
                      const char *fmt, ...)
 {
@@ -31,7 +34,7 @@ void debug_log_write(int level, const char *file, int line,
 	if (off < 0 || off >= (int)sizeof(buf) - 2)
 		off = sizeof(buf) - 2;
 
-	if (level >= RC_DBG_TRACE && file) {
+	if (file) {
 		off += snprintf(buf + off, sizeof(buf) - off, "  [%s:%d]", file, line);
 	}
 
@@ -49,10 +52,25 @@ void debug_log_raw(const char *msg) {
 	}
 
 	if ((debug_log_output & RC_DBG_OUT_FILE) && debug_log_filepath) {
-		FILE *f = fopen(debug_log_filepath, "a");
-		if (f) {
-			fprintf(f, "%s", msg);
-			fclose(f);
+		if (!debug_log_stream ||
+		    strncmp(debug_log_stream_path, debug_log_filepath,
+		            sizeof(debug_log_stream_path) - 1) != 0) {
+			if (debug_log_stream) {
+				fclose(debug_log_stream);
+				debug_log_stream = NULL;
+			}
+			debug_log_stream = fopen(debug_log_filepath, "a");
+			if (debug_log_stream) {
+				strncpy(debug_log_stream_path, debug_log_filepath,
+				        sizeof(debug_log_stream_path) - 1);
+				debug_log_stream_path[sizeof(debug_log_stream_path) - 1] = '\0';
+			} else {
+				debug_log_stream_path[0] = '\0';
+			}
+		}
+		if (debug_log_stream) {
+			fputs(msg, debug_log_stream);
+			fflush(debug_log_stream);
 		}
 	}
 
@@ -101,4 +119,12 @@ void ramcast_debug_panic(const char *file, int line, const char *msg) {
 	debug_log_write(RC_DBG_ERROR, file, line, "PANIC: %s", msg);
 	debug_crash_write("ramcast_debug_panic");
 	abort();
+}
+
+void debug_log_close(void) {
+	if (debug_log_stream) {
+		fclose(debug_log_stream);
+		debug_log_stream = NULL;
+	}
+	debug_log_stream_path[0] = '\0';
 }

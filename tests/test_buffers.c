@@ -458,6 +458,59 @@ static void test_dynamic_recycle_loop(void)
 	PASS();
 }
 
+/* Regression: DYNAMIC data must stay on the managed heap even when its
+ * tag is also used by an island. */
+static void test_dynamic_island_tag(void)
+{
+	TEST("DYNAMIC buffer ignores island tag routing");
+
+	ensure_heap();
+
+	ramcast_island_t isl = Mem_CreateIsland("DynTagIsl",
+		RAMCAST_KB(64), 77, RAMCAST_ISL_STATIC);
+	CHECK(isl != NULL, "CreateIsland failed");
+
+	ramcast_buffer_t buf = Mem_BufferCreateDynamic("dyn_tag", 128, 1024, 77);
+	CHECK(buf != NULL, "CreateDynamic failed");
+	CHECK(buf->data != NULL, "Data null");
+	CHECK(Mem_IsManaged(buf->data), "Data must be on managed heap");
+	CHECK(isl->used == 0, "Island must not receive DYNAMIC data");
+
+	CHECK(Mem_BufferResize(buf, 512) == 0, "Resize failed");
+	memset(Mem_BufferData(buf), 0x33, 512);
+	CHECK(((uint8_t *)Mem_BufferData(buf))[511] == 0x33, "Data mismatch");
+
+	Mem_BufferDestroy(buf);
+	CHECK(isl->used == 0, "Island used changed after destroy");
+	CHECK(Mem_BufferCount(isl) == 0, "Island should have no buffers");
+
+	PASS();
+}
+
+/* Region handles must fail safely after destroy. */
+static void test_region_stale_handle(void)
+{
+	TEST("Region stale handle checks");
+
+	ensure_heap();
+
+	ramcast_island_t isl = Mem_CreateIsland("RegStaleIsl",
+		RAMCAST_KB(64), 102, RAMCAST_ISL_STATIC);
+	CHECK(isl != NULL, "CreateIsland failed");
+
+	ramcast_region_t r = Mem_RegionCreate(isl, "stale", isl->base, 1024, 1);
+	CHECK(r != NULL, "RegionCreate failed");
+	CHECK(Mem_RegionSize(r) == 1024, "RegionSize failed");
+	CHECK(strcmp(Mem_RegionName(r), "stale") == 0, "RegionName failed");
+	Mem_RegionDestroy(r);
+	CHECK(Mem_RegionUsed(r) == 0, "Destroyed region Used should be 0");
+	CHECK(Mem_RegionSize(r) == 0, "Destroyed region Size should be 0");
+	CHECK(Mem_RegionName(r) == NULL, "Destroyed region Name should be NULL");
+	CHECK(Mem_RegionNext(r) == NULL, "Next on destroyed region should be NULL");
+
+	PASS();
+}
+
 /* Regression: region nodes recycle, and Next filters by island like
  * First does. */
 static void test_region_recycle_and_next(void)
@@ -513,6 +566,8 @@ int main(void)
 	test_destroy_first_enumeration();
 	test_mix_island_alloc();
 	test_dynamic_recycle_loop();
+	test_dynamic_island_tag();
+	test_region_stale_handle();
 	test_region_recycle_and_next();
 
 	printf("\n===== RESULTS: %d/%d passed =====\n", tests_passed, tests_run);

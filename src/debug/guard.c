@@ -30,19 +30,8 @@ int ramcast_debug_guard_verify(const uint32_t *addr, size_t count,
 
 void debug_fill_pattern(void *ptr, size_t size, uint8_t byte) {
 	if (!(ramcast_dbg_flags & RAMCAST_DBG_FILL)) return;
-	if (!ptr || size < 4) return;
-
-	uint32_t pattern;
-	pattern  = ((uint32_t)byte << 24);
-	pattern |= ((uint32_t)byte << 16);
-	pattern |= ((uint32_t)byte << 8);
-	pattern |=  (uint32_t)byte;
-
-	size_t u32_count = size / 4;
-	uint32_t *p = (uint32_t *)ptr;
-	for (size_t i = 0; i < u32_count; i++) {
-		p[i] = pattern;
-	}
+	if (!ptr || size == 0) return;
+	memset(ptr, byte, size);
 }
 
 void ramcast_debug_fill_init(void *ptr, size_t size) {

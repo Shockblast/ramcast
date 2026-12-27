@@ -50,6 +50,7 @@ RAMCAST_ATTR_COLD ramcast_island_t Mem_CreateIsland(const char *name, size_t siz
 	island->buffer_mode = 0;
 	island->locked = 0;
 	island->buffer_head = NULL;
+	island->buffer_tail = NULL;
 	
 	if (name) {
 		snprintf(island->name, sizeof(island->name), "%s", name);
@@ -200,6 +201,7 @@ RAMCAST_ATTR_HOT void Mem_ClearIsland(ramcast_island_t island) {
 	island->used = 0;
 	island->high = island->size;
 	island->buffer_head = NULL;
+	island->buffer_tail = NULL;
 	RAMCAST_UNLOCK();
 }
 
@@ -231,6 +233,7 @@ RAMCAST_ATTR_HOT void Mem_EraseIsland(ramcast_island_t island) {
 		island->used = 0;
 		island->high = island->size;
 		island->buffer_head = NULL;
+		island->buffer_tail = NULL;
 	}
 	RAMCAST_UNLOCK();
 }
@@ -421,6 +424,7 @@ RAMCAST_ATTR_HOT int Mem_IslandRelease(ramcast_island_t island, size_t mark) {
 	island->used = mark;
 	island->epoch++; /* conservative: invalidates all buffer handles */
 	island->buffer_head = NULL;
+	island->buffer_tail = NULL;
 	if (island->used == 0)
 		island->buffer_mode = 0;
 	RAMCAST_UNLOCK();

@@ -70,7 +70,7 @@ int main() {
 	benchmark_transfer(RAMCAST_MB(10));/* 10 MB */
 	
 	printf("==================================================\n");
-	printf("\n[Infinite Loop for Log Reading]\n");
+	printf("\nTest complete.\n");
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_bench");
 	screen_halt();

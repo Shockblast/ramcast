@@ -7,15 +7,14 @@
 #include <ramcast/ramcast.h>
 
 /*
- * Regression test for the missing MANAGED_UNLOCK() on the successful
- * allocation path of Mem_AllocTaggedInternal() (fixed in 554b40c).
+ * Regression test: the successful allocation path must release the
+ * allocator lock.
  *
  * On Linux the allocator lock is a recursive mutex: a single-threaded test
- * keeps working even when the lock is leaked, because the same thread owns
- * the mutex and can re-enter it. With two threads, the thread that first
- * allocates leaks the mutex on the buggy library and the other thread blocks
- * forever in Mem_Alloc/Mem_AllocTagged. The harness timeout (or alarm below)
- * turns that deadlock into a failed test; the fixed library joins cleanly.
+ * keeps working even if the lock is leaked, because the same thread owns
+ * the mutex and can re-enter it. With two threads, a leaked lock blocks the
+ * other thread forever in Mem_Alloc/Mem_AllocTagged. The harness timeout
+ * (or alarm below) turns that deadlock into a failed test.
  *
  * On Dreamcast the equivalent failure leaves IRQs masked and breaks other
  * threads (e.g. the KOS music I/O thread); this test is PC-only because it

@@ -18,6 +18,12 @@ void Mem_DebugSnapshot(const char *path)
 	debug_log_write(RC_DBG_INFO, __FILE__, __LINE__,
 	                "Writing snapshot to %s ...", path);
 
+	int locked = 0;
+	if (ramcast_pool) {
+		RAMCAST_LOCK();
+		locked = 1;
+	}
+
 	enum {
 		SNAP_POOL     = 1,
 		SNAP_INTERNAL = 2,
@@ -166,6 +172,8 @@ void Mem_DebugSnapshot(const char *path)
 		fwrite(&end, sizeof(end), 1, fp);
 	}
 
+	if (locked)
+		RAMCAST_UNLOCK();
 	fclose(fp);
 
 	debug_log_write(RC_DBG_INFO, __FILE__, __LINE__,

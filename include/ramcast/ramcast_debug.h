@@ -52,6 +52,8 @@ void ramcast_debug_track_alloc(void *ptr, size_t size, int tag,
 
 void ramcast_debug_track_free(void *ptr);
 
+void ramcast_debug_track_resize(void *ptr, size_t size);
+
 void ramcast_debug_leak_dump(void);
 
 void ramcast_debug_fill_init(void *ptr, size_t size);

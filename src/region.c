@@ -31,6 +31,10 @@ ramcast_region_t Mem_RegionCreate(ramcast_island_t island, const char *name,
 	if (!island || !base || size == 0 || !name)
 		return NULL;
 	RAMCAST_LOCK();
+	if (island->magic != RAMCAST_ISLAND_MAGIC) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 
 	/* Pop a recycled node if one is available. */
 	r = region_free_head;
@@ -103,6 +107,8 @@ void Mem_RegionClear(ramcast_island_t island)
 
 ramcast_region_t Mem_RegionCommit(void *ptr, size_t bytes)
 {
+	if (!ptr)
+		return NULL;
 	struct ramcast_region_s *r;
 	uint8_t *p = (uint8_t *)ptr;
 	RAMCAST_LOCK();
@@ -129,26 +135,46 @@ ramcast_region_t Mem_RegionCommit(void *ptr, size_t bytes)
 
 size_t Mem_RegionUsed(ramcast_region_t region)
 {
-	return region ? ((struct ramcast_region_s *)region)->used : 0;
+	struct ramcast_region_s *r = (struct ramcast_region_s *)region;
+	if (!r)
+		return 0;
+	RAMCAST_LOCK();
+	size_t used = (r->magic == RAMCAST_REGION_MAGIC) ? r->used : 0;
+	RAMCAST_UNLOCK();
+	return used;
 }
 
 void Mem_RegionReset(ramcast_region_t region)
 {
 	struct ramcast_region_s *r = (struct ramcast_region_s *)region;
+	if (!r)
+		return;
 	RAMCAST_LOCK();
-	if (r && r->magic == RAMCAST_REGION_MAGIC)
+	if (r->magic == RAMCAST_REGION_MAGIC)
 		r->used = 0;
 	RAMCAST_UNLOCK();
 }
 
 size_t Mem_RegionSize(ramcast_region_t region)
 {
-	return region ? ((struct ramcast_region_s *)region)->size : 0;
+	struct ramcast_region_s *r = (struct ramcast_region_s *)region;
+	if (!r)
+		return 0;
+	RAMCAST_LOCK();
+	size_t size = (r->magic == RAMCAST_REGION_MAGIC) ? r->size : 0;
+	RAMCAST_UNLOCK();
+	return size;
 }
 
 const char *Mem_RegionName(ramcast_region_t region)
 {
-	return region ? ((struct ramcast_region_s *)region)->name : NULL;
+	struct ramcast_region_s *r = (struct ramcast_region_s *)region;
+	if (!r)
+		return NULL;
+	RAMCAST_LOCK();
+	const char *name = (r->magic == RAMCAST_REGION_MAGIC) ? r->name : NULL;
+	RAMCAST_UNLOCK();
+	return name;
 }
 
 ramcast_region_t Mem_RegionFirst(ramcast_island_t island)
@@ -156,7 +182,7 @@ ramcast_region_t Mem_RegionFirst(ramcast_island_t island)
 	RAMCAST_LOCK();
 	struct ramcast_region_s *r = ramcast_region_head;
 	if (island) {
-		while (r && r->island != island)
+		while (r && (r->magic != RAMCAST_REGION_MAGIC || r->island != island))
 			r = r->next;
 	}
 	RAMCAST_UNLOCK();
@@ -169,6 +195,10 @@ ramcast_region_t Mem_RegionNext(ramcast_region_t region)
 	if (!r)
 		return NULL;
 	RAMCAST_LOCK();
+	if (r->magic != RAMCAST_REGION_MAGIC) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
 	/* Filter by island like Mem_RegionFirst: the global list holds
 	 * regions from every island interleaved. */
 	struct ramcast_island_s *isl = r->island;

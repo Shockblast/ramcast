@@ -44,7 +44,7 @@
 
 The debug companion **always** builds with `WITH_MEM_LOGGING=1` (forced in the Makefile debug rules).
 
-**KOS sysroot (modern KOS ≥ 2.2.3):** `make install_dreamcast` installs into `$(KOS_SYSROOT)/lib` + `$(KOS_SYSROOT)/include/ramcast` (falling back to the legacy `addons/` tree when `KOS_SYSROOT` is unset). SH4ZAM is **linked** (`-lsh4zam` from the sysroot, kos-ports build), not embedded — the old `$(KOS_PORTS)/sh4zam/dist/...` source path no longer exists. Consumers of `libramcast_dc.a` must also link `-lsh4zam` (Makroncast already does).
+**KOS sysroot (modern KOS ≥ 2.2.3):** `make install_dreamcast` installs into `$(KOS_SYSROOT)/lib` + `$(KOS_SYSROOT)/include/ramcast` (falling back to the addons tree when `KOS_SYSROOT` is unset). SH4ZAM is **linked** (`-lsh4zam` from the sysroot, kos-ports build), not embedded. Consumers of `libramcast_dc.a` must also link `-lsh4zam` (Makroncast already does).
 
 ## Code structure
 
@@ -58,7 +58,7 @@ include/ramcast/
   dreamcast/internal/    → Dreamcast-specific headers (SH-4, 32B cache, IRQ lock)
   linux/internal/        → Linux-specific headers (pthread lock, emulated cache)
 src/
-  core.c                 → global state + Mem_Init + Internal Island (configurable, default 32 KB)
+  core.c                 → global state + Mem_Init + Internal Island (configurable, default 8 KB)
   island.c               → island create/alloc/clear/erase/destroy + lock/unlock
   buffer.c               → named buffer API (STATIC/DYNAMIC)
   region.c               → named region API (hierarchical breakdown)
@@ -73,7 +73,7 @@ src/
     track.c              → alloc/free tracking (8192-bucket hash table)
     crash.c              → post-mortem crash dump
     guard.c              → island guard verification
-    snapshot.c           → Mem_DebugSnapshot: binary metadata snapshot (PC)
+    snapshot.c           → Mem_DebugSnapshot: binary metadata snapshot (stdio)
   platform/
     dispatch.c           → platform_mem_* routing → dc_* or linux_* (#ifdef PLATFORM_*)
     dreamcast/           → sbrk, IRQ lock, SQ via KOS dc/sq.h + sh4zam
@@ -161,7 +161,7 @@ extern int ramcast_dbg_flags;                 // bitmask of active debug feature
 
 ### How it works
 
-The base library (`libramcast_pc.a`) contains **weak stubs** in `src/debug_stubs.c` for all debug functions. They are no-ops with `__attribute__((weak))`. When `libramcast_debug_pc.a` is linked (with `--whole-archive`), its strong implementations override the stubs. This allows **zero overhead when debug is not used** and **maximum instrumentation when needed**.
+The base library (`libramcast_pc.a`) contains **weak stubs** in `src/debug_stubs.c` for all internal debug hooks (plus public `Mem_DebugSnapshot`). They are no-ops with `__attribute__((weak))`. When `libramcast_debug_pc.a` is linked (with `--whole-archive`), its strong implementations override the stubs. This allows **zero overhead when debug is not used** and **maximum instrumentation when needed**.
 
 ### How to link
 
@@ -217,6 +217,7 @@ Available stubs (all `__attribute__((weak))`):
 | `ramcast_debug_guard_verify(addr, count, island, side)` | Verify guard; returns 1=OK, 0=corrupt |
 | `ramcast_debug_track_alloc(ptr, size, tag, file, line)` | Record alloc |
 | `ramcast_debug_track_free(ptr)` | Record free |
+| `ramcast_debug_track_resize(ptr, size)` | Update tracked block size after in-place realloc |
 | `ramcast_debug_leak_dump()` | Dump leaks |
 | `ramcast_debug_fill_init(ptr, size)` | Fill 0xCD |
 | `ramcast_debug_fill_dead(ptr, size)` | Fill 0xFA |
@@ -236,7 +237,7 @@ Available stubs (all `__attribute__((weak))`):
 **No external framework.** Each test is a self-contained C program with `main()` using `assert()`.
 
 **Multiplatform tests** (build on PC and Dreamcast):
-`test_ramcast.c`, `test_alignment.c`, `test_islands.c`, `test_stress.c`, `test_bench.c`, `test_erase.c`, `test_external_pressure.c`, `test_stack_config.c`, `test_sq_unaligned.c`
+`test_ramcast.c`, `test_alignment.c`, `test_islands.c`, `test_stress.c`, `test_bench.c`, `test_erase.c`, `test_external_pressure.c`, `test_stack_config.c`, `test_sq_unaligned.c`, `test_buffers.c`
 
 **Dreamcast-only tests** (require KOS):
 `tests/dreamcast/test_sq_bench.c`, `tests/dreamcast/test_sq_stress.c`, `tests/dreamcast/test_kos_coexistence.c`

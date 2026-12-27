@@ -168,8 +168,7 @@ PC32_LDFLAGS  := -m32 -pthread -L$(LIB_DIR) -lramcast_pc32
 
 # SH4ZAM is linked, not embedded: libsh4zam.a (kos-ports, installed into
 # $(KOS_SYSROOT)/lib) already contains shz_mem_sh4.s.obj, the only SH4ZAM
-# assembly ramcast needs. The pre-sysroot kos-ports layout
-# ($(KOS_PORTS)/sh4zam/dist/...) no longer exists.
+# assembly ramcast needs.
 
 # Objects
 # HW build: common + DC platform + ASM

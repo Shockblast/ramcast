@@ -60,7 +60,7 @@ int main() {
 	test_managed_stress();
 	printf("=========================================\n");
 	printf("STRESS TEST PASSED!\n");
-	printf("\n[Infinite Loop for Log Reading]\n");
+	printf("\nTest complete.\n");
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_stress");
 	screen_halt();

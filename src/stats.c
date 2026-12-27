@@ -62,6 +62,7 @@ RAMCAST_ATTR_COLD void Mem_GetStats(MemStats *stats) {
 	stats->total_islands = 0;
 
 	size_t total_used = 0;
+	size_t largest_free = 0, total_free = 0;
 	struct ramcast_island_s *curr = ramcast_island_head;
 	while (curr) {
 		if (curr->magic != RAMCAST_ISLAND_MAGIC) break;
@@ -70,11 +71,17 @@ RAMCAST_ATTR_COLD void Mem_GetStats(MemStats *stats) {
 			used = 0;
 			ramcast_block_t *block = ramcast_fast_head;
 			while (block) {
-				if (!block->free) used += block->size + sizeof(ramcast_block_t);
+				if (!block->free) {
+					used += block->size + sizeof(ramcast_block_t);
+				} else if (block->free == 1) {
+					total_free += block->size;
+					if (block->size > largest_free)
+						largest_free = block->size;
+				}
 				block = block->next;
 			}
 			stats->managed_used = used;
-			stats->managed_free = curr->size - used;
+			stats->managed_free = (curr->size > used) ? curr->size - used : 0;
 		}
 		total_used += used;
 		stats->total_islands++;
@@ -91,18 +98,8 @@ RAMCAST_ATTR_COLD void Mem_GetStats(MemStats *stats) {
 	stats->total_free = (stats->total_ram > floor_used)
 		? stats->total_ram - floor_used : 0;
 
-	/* Fragmentation score */
+	/* Fragmentation score (accumulated during the managed scan above). */
 	if (ramcast_fast_head) {
-		size_t largest_free = 0, total_free = 0;
-		ramcast_block_t *block = ramcast_fast_head;
-		while (block) {
-			if (block->free == 1) {
-				total_free += block->size;
-				if (block->size > largest_free)
-					largest_free = block->size;
-			}
-			block = block->next;
-		}
 		stats->largest_free_block = largest_free;
 		if (total_free > 0 && largest_free > 0)
 			stats->fragmentation_score = (int)((1.0f - (float)largest_free / (float)total_free) * 100.0f);
@@ -151,6 +148,7 @@ RAMCAST_ATTR_COLD void Mem_Stats(FILE *out, int level) {
 		return;
 	}
 
+	RAMCAST_LOCK();
 	MemStats st;
 	Mem_GetStats(&st);
 
@@ -189,12 +187,14 @@ RAMCAST_ATTR_COLD void Mem_Stats(FILE *out, int level) {
 	fprintf(out, "Total Reserved: %s\n", ramcast_format_size(floor_used + kos_overhead));
 #endif
 	fprintf(out, "---------------------------------\n\n");
+	RAMCAST_UNLOCK();
 }
 
 RAMCAST_ATTR_COLD void Mem_DumpTag(int tag, size_t min_size) {
 	/* On-demand diagnostic: printf unconditionally (not RAMCAST_LOG, which
 	 * is compiled out of quiet builds). Only runs when the user asks. */
 	printf("--- Memory Dump (Tag %d, Min Size %zu) ---\n", tag, min_size);
+	if (!ramcast_pool) return;
 	RAMCAST_LOCK();
 	ramcast_block_t *block = ramcast_fast_head;
 	while(block) {

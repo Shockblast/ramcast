@@ -15,7 +15,7 @@ void debug_tracker_init(void) {
 
 	/* Adapt the table to whatever Internal Island was carved: the
 	 * full DEBUG_TRACKER_BUCKETS needs ~320 KB on PC64 / ~192 KB on
-	 * Dreamcast, far above the 16-32 KB release default. Pick the
+	 * Dreamcast, far above the 8 KB release default. Pick the
 	 * largest power of two that fits what is actually available,
 	 * and say so loudly instead of failing silently. */
 	size_t avail = 0;
@@ -112,6 +112,24 @@ void debug_tracker_add(void *ptr, size_t size, int tag,
 	                buckets, ptr);
 }
 
+static void debug_tracker_delete_at(debug_tracker_t *t, uint32_t hole) {
+	uint32_t buckets = t->bucket_count;
+	uint32_t i = (hole + 1) % buckets;
+	while (t->slots[i].alloc_id != DEBUG_TRACKER_INVALID) {
+		uint32_t home = ptr_hash(t->slots[i].ptr, buckets);
+		uint32_t dist_hole = (hole + buckets - home) % buckets;
+		uint32_t dist_i = (i + buckets - home) % buckets;
+		if (dist_hole < dist_i) {
+			t->slots[hole] = t->slots[i];
+			t->slots[i].alloc_id = DEBUG_TRACKER_INVALID;
+			hole = i;
+		}
+		i = (i + 1) % buckets;
+	}
+	t->slots[hole].alloc_id = DEBUG_TRACKER_INVALID;
+	t->slots[hole].ptr = NULL;
+}
+
 void debug_tracker_remove(void *ptr) {
 	if (!debug_tracker || !debug_tracker->slots || !debug_tracker->bucket_count || !ptr) return;
 
@@ -120,10 +138,10 @@ void debug_tracker_remove(void *ptr) {
 
 	for (uint32_t attempt = 0; attempt < buckets; attempt++) {
 		uint32_t idx = (bucket + attempt) % buckets;
-		if (debug_tracker->slots[idx].ptr == ptr
-		    && debug_tracker->slots[idx].alloc_id != DEBUG_TRACKER_INVALID) {
-			debug_tracker->slots[idx].ptr = NULL;
-			debug_tracker->slots[idx].alloc_id = DEBUG_TRACKER_INVALID;
+		if (debug_tracker->slots[idx].alloc_id == DEBUG_TRACKER_INVALID)
+			return;
+		if (debug_tracker->slots[idx].ptr == ptr) {
+			debug_tracker_delete_at(debug_tracker, idx);
 			debug_tracker->entry_count--;
 			return;
 		}
@@ -163,6 +181,25 @@ void ramcast_debug_track_alloc(void *ptr, size_t size, int tag,
 void ramcast_debug_track_free(void *ptr) {
 	if (!(ramcast_dbg_flags & RAMCAST_DBG_TRACK)) return;
 	debug_tracker_remove(ptr);
+}
+
+void ramcast_debug_track_resize(void *ptr, size_t size) {
+	if (!(ramcast_dbg_flags & RAMCAST_DBG_TRACK)) return;
+	if (!debug_tracker || !debug_tracker->slots ||
+	    !debug_tracker->bucket_count || !ptr)
+		return;
+
+	uint32_t buckets = debug_tracker->bucket_count;
+	uint32_t bucket = ptr_hash(ptr, buckets);
+	for (uint32_t attempt = 0; attempt < buckets; attempt++) {
+		uint32_t idx = (bucket + attempt) % buckets;
+		if (debug_tracker->slots[idx].alloc_id == DEBUG_TRACKER_INVALID)
+			return;
+		if (debug_tracker->slots[idx].ptr == ptr) {
+			debug_tracker->slots[idx].size = size;
+			return;
+		}
+	}
 }
 
 void ramcast_debug_leak_dump(void) {

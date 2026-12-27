@@ -190,7 +190,7 @@ int main() {
 	test_island_hardening();
 	printf("==============================================\n");
 	printf("ISLAND LOGIC VERIFIED!\n");
-	printf("\n[Infinite Loop for Log Reading]\n");
+	printf("\nTest complete.\n");
 #ifdef PLATFORM_DREAMCAST
 	screen_verdict(1, "test_islands");
 	screen_halt();

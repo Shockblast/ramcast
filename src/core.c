@@ -32,11 +32,11 @@ int ramcast_dbg_flags = 0;
 /* Configuration Globals */
 size_t ramcast_stack_margin = RAMCAST_DEFAULT_STACK_MARGIN;
 
-/* Internal Island size in KB (configurable via Makefile -DRAMCAST_INTERNAL_KB,
-   default 8; use 512+ for debug-companion sessions, the alloc tracker
-   alone needs ~330 KB and disables itself with a warning if it doesn't fit).
-   Release needs < 3 KB for the ~29 buffer headers, so 8 KB leaves the
-   rest of the audited pool to the game (islands + managed heap). */
+/* Internal Island size in KB (configured with -DRAMCAST_INTERNAL_KB, default
+   8). It holds DYNAMIC buffer/region headers (< 3 KB in release) and, when
+   the debug companion is linked, the alloc tracker. The tracker scales its
+   bucket count to the carved size (8192 buckets need ~320 KB on PC64 /
+   ~192 KB on Dreamcast; ./ramcast debug targets default to 512 KB). */
 #ifndef RAMCAST_INTERNAL_KB
 #define RAMCAST_INTERNAL_KB 8
 #endif
@@ -276,7 +276,7 @@ void * RAMCAST_ATTR_HOT Mem_Set32(void *dest, uint32_t val, size_t count) {
 		}
 		return orig;
 	}
-	size_t aligned_count = count & ~7u;
+	size_t aligned_count = count & ~(size_t)7;
 	if (aligned_count > 0) {
 		platform_mem_set32_sq(dest, val, aligned_count);
 		dest = (uint32_t *)dest + aligned_count;
@@ -336,91 +336,82 @@ void *RAMCAST_ATTR_HOT Mem_Set8(void *dest, uint8_t val, size_t count) {
 }
 
 void RAMCAST_ATTR_HOT Mem_EraseTag(int tag) {
-	if (tag == RC_TAG_NONE) return;
+	if (tag == RC_TAG_NONE || !ramcast_pool) return;
 
-	/* Step 1 (locked): collect managed blocks and islands with this tag.
-	 * Collected blocks are marked free == 2 ("erasing") while unlocked so
-	 * the allocator, Mem_Free and Mem_Realloc cannot reuse or coalesce
-	 * them before the wipe completes.
-	 * Step 2 (unlocked): SQ wipe. Holding RAMCAST_LOCK across ZeroSQ
-	 * would freeze audio/PVR/scheduler on Dreamcast.
-	 * Step 3 (locked): revalidate and release the erasing blocks. */
+	/* Islands with this tag: snapshot and erase one at a time so there
+	 * is no island batch limit and no lock held across the SQ wipe. */
+	RAMCAST_LOCK();
+	struct ramcast_island_s *isl = ramcast_island_head;
+	while (isl) {
+		struct ramcast_island_s *next = isl->next;
+		if (isl->magic == RAMCAST_ISLAND_MAGIC && isl->tag == tag) {
+			uint32_t epoch = isl->epoch;
+			RAMCAST_UNLOCK();
+			RAMCAST_LOCK();
+			int do_erase = (isl->magic == RAMCAST_ISLAND_MAGIC &&
+			                isl->tag == tag && isl->epoch == epoch);
+			RAMCAST_UNLOCK();
+			if (do_erase)
+				Mem_EraseIsland(isl);
+			RAMCAST_LOCK();
+		}
+		isl = next;
+	}
+	RAMCAST_UNLOCK();
+
+	/* Managed blocks: collect a batch and mark it free == 2 ("erasing")
+	 * while unlocked so the allocator, Mem_Free and Mem_Realloc cannot
+	 * reuse or coalesce it before the SQ wipe completes. Holding
+	 * RAMCAST_LOCK across ZeroSQ would freeze audio/PVR/scheduler on
+	 * Dreamcast. Then revalidate and release the erased blocks. */
 	void *ptrs[RAMCAST_FREETAG_MAX_BATCH];
 	size_t sizes[RAMCAST_FREETAG_MAX_BATCH];
-	ramcast_island_t isls[RAMCAST_FREETAG_MAX_BATCH];
-	uint32_t isl_epochs[RAMCAST_FREETAG_MAX_BATCH];
-	int count = 0, isl_count = 0;
-	int isl_truncated = 0;
-	int first = 1;
 
-	/* Managed blocks are processed in batches until none remain.
-	 * Islands are collected once, on the first pass. */
 	for (;;) {
-	count = 0;
-	RAMCAST_LOCK();
-	ramcast_block_t *curr = ramcast_fast_head;
-	while (curr && count < RAMCAST_FREETAG_MAX_BATCH) {
-		if (curr->free == 0 && curr->tag == tag) {
-			ptrs[count] = curr + 1;
-			sizes[count] = curr->size;
-			curr->free = 2; /* erasing: not allocatable/freeable */
-			count++;
+		int count = 0;
+		RAMCAST_LOCK();
+		ramcast_block_t *curr = ramcast_fast_head;
+		while (curr && count < RAMCAST_FREETAG_MAX_BATCH) {
+			if (curr->free == 0 && curr->tag == tag) {
+				ptrs[count] = curr + 1;
+				sizes[count] = curr->size;
+				curr->free = 2; /* erasing: not allocatable/freeable */
+				count++;
+			}
+			curr = curr->next;
 		}
-		curr = curr->next;
-	}
-	if (!first) isl_count = 0;
-	struct ramcast_island_s *isl = ramcast_island_head;
-	while (isl && first && isl_count < RAMCAST_FREETAG_MAX_BATCH) {
-		if (isl->tag == tag && isl->magic == RAMCAST_ISLAND_MAGIC) {
-			isls[isl_count] = isl;
-			isl_epochs[isl_count] = isl->epoch;
-			isl_count++;
+		int truncated = (count >= RAMCAST_FREETAG_MAX_BATCH);
+		RAMCAST_UNLOCK();
+
+		for (int i = 0; i < count; i++) {
+			size_t wipe_size = sizes[i];
+			if ((ramcast_dbg_flags & RAMCAST_DBG_CANARY) &&
+			    wipe_size >= RAMCAST_CANARY_SIZE)
+				wipe_size -= RAMCAST_CANARY_SIZE;
+			Mem_ZeroSQ(ptrs[i], wipe_size);
 		}
-		isl = isl->next;
-	}
-	if (first && isl) isl_truncated = 1;
-	int truncated = (count >= RAMCAST_FREETAG_MAX_BATCH);
-	RAMCAST_UNLOCK();
 
-	for (int i = 0; i < count; i++) {
-		size_t wipe_size = sizes[i];
-		if ((ramcast_dbg_flags & RAMCAST_DBG_CANARY) && wipe_size >= RAMCAST_CANARY_SIZE)
-			wipe_size -= RAMCAST_CANARY_SIZE;
-		Mem_ZeroSQ(ptrs[i], wipe_size);
-	}
-	for (int i = 0; i < isl_count; i++) {
-		/* Revalidate generation: the island may have been cleared
-		 * (epoch moved) while we were unlocked. */
-		if (isls[i]->magic == RAMCAST_ISLAND_MAGIC &&
-		    isls[i]->epoch == isl_epochs[i])
-			Mem_EraseIsland(isls[i]);
-	}
+		RAMCAST_LOCK();
+		for (int i = 0; i < count; i++) {
+			ramcast_block_t *b = (ramcast_block_t *)((uint8_t *)ptrs[i] - sizeof(ramcast_block_t));
+			if (!Mem_Owns(b) || !Mem_IsManaged(ptrs[i]))
+				continue;
+			if (b->magic != RAMCAST_BLOCK_MAGIC || b->free != 2 || b->tag != tag)
+				continue;
+			if (b->size != sizes[i])
+				continue;
+			/* Hand the block back to the normal free path (canary
+			 * verify, tracking, coalescing) without fill-dead, so the
+			 * SQ wipe stays zero under the debug companion. */
+			b->free = 0;
+			ramcast_free_locked(ptrs[i], false);
+		}
+		RAMCAST_UNLOCK();
 
-	RAMCAST_LOCK();
-	for (int i = 0; i < count; i++) {
-		ramcast_block_t *b = (ramcast_block_t *)((uint8_t *)ptrs[i] - sizeof(ramcast_block_t));
-		if (!Mem_Owns(b) || !Mem_IsManaged(ptrs[i]))
-			continue;
-		if (b->magic != RAMCAST_BLOCK_MAGIC || b->free != 2 || b->tag != tag)
-			continue;
-		if (b->size != sizes[i])
-			continue;
-		/* Hand the block back to the normal free path (canary verify,
-		 * fill-dead, tracking, coalescing). */
-		b->free = 0;
-		ramcast_free_locked(ptrs[i]);
+		if (!truncated)
+			break;
+		/* Batch was full: collect the next batch until exhausted. */
 	}
-	RAMCAST_UNLOCK();
-
-	first = 0;
-	if (!truncated)
-		break;
-	/* Batch was full: loop to collect the next batch. If that
-	 * scan finds nothing, the next iteration breaks via !truncated. */
-	}
-
-	if (isl_truncated)
-		RAMCAST_LOG("[RAMCAST WARN] Mem_EraseTag(%d): island batch limit (%d) hit; some islands not erased\n", tag, RAMCAST_FREETAG_MAX_BATCH);
 }
 
 void RAMCAST_ATTR_HOT Mem_CopySQ(void *dest, const void *src, size_t size) {

@@ -9,14 +9,14 @@
 
 - **Store Queue Power**: `Mem_ZeroSQ` and non-cached `Mem_CopySQ` targets use the SH-4's 32-byte store queues (via KOS `dc/sq.h` + SH4ZAM) to maximize bus throughput; cacheable RAM copies use SH4ZAM's faster cached path (187 MB/s measured on Flycast, below; real-hardware numbers pending).
 - **Island Architecture**: Carve out dedicated memory pools (Islands) for levels, renderers, or audio buffers. Resetting an island is O(1).
-- **Named Buffers (NEW)**: Create taggable, named buffers within islands (`Mem_BufferCreate`) or on the managed heap (`Mem_BufferCreateDynamic`). Walk, find, resize, and dump them. Island lock/unlock prevents accidental modification in runtime.
+- **Named Buffers**: Create taggable, named buffers within islands (`Mem_BufferCreate`) or on the managed heap (`Mem_BufferCreateDynamic`). Walk, find, resize, and dump them. Island lock/unlock prevents accidental modification in runtime.
 - **Tag System**: Group allocations by `RC_TAG_LEVEL`, `RC_TAG_ENEMY`, etc., and free them all instantly with `Mem_FreeTag()`.
-- **Entity grouping via tags/islands**: entities and their assets are grouped with `RC_TAG_ENTITIES` and per-subsystem islands, so a level/entity reset is a tag free or an island clear. (There is no separate entity-container type in the library.)
+- **Entity grouping via tags/islands**: entities and their assets are grouped with `RC_TAG_ENTITIES` and per-subsystem islands, so a level/entity reset is a tag free or an island clear.
 - **Multi-Target Support**:
 	- `libramcast_dc.a` (DC): Store Queue burst writes for Dreamcast hardware and emulators.
 	- `libramcast_pc.a` (PC): Native Linux build with the same Island API. Perfect for GDB/Valgrind debugging.
 - **Safety First**: Canary guards (`0xDEADBEEF`, `0xDEADCAFE`) detect buffer overflows instantly.
-- **Debug Companion Library** (`libramcast_debug`): link-time activated layer with allocation tracking, leak detection, fill patterns (0xCD/0xFA), log levels, and crash/post-mortem dump. Zero overhead when not linked — all hooks resolve to weak no-ops in the base library.
+- **Debug Companion Library** (`libramcast_debug`): link-time activated layer with allocation tracking, leak detection, fill patterns (0xCD/0xFA), log levels, and crash/post-mortem dump. Zero overhead when not linked — all internal hooks resolve to weak no-ops in the base library.
 
 ![Store Queue Benchmark](docs/sq_bench.png)
 
