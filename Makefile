@@ -113,13 +113,6 @@ else
   NDEBUG_FLAG := -DNDEBUG
 endif
 
-# HW variant flags
-ifeq ($(USE_SQ),no)
-  HW_SQ_FLAG := -URAMCAST_USE_SQ
-else
-  HW_SQ_FLAG := -DRAMCAST_USE_SQ
-endif
-
 ifeq ($(USE_SH4ZAM),no)
   SH4ZAM_FLAG :=
   SH4ZAM_LIB :=
@@ -149,7 +142,7 @@ endif
 INTERNAL_FLAG := -DRAMCAST_INTERNAL_KB=$(RAMCAST_INTERNAL_KB)
 
 ALL_CFLAGS   := -I$(INC_DIR) $(KOS_CFLAGS) $(CUSTOM_CFLAGS) $(MEM_LOG_FLAG) $(INTERNAL_FLAG)
-HW_CFLAGS    := $(ALL_CFLAGS) -DPLATFORM_DREAMCAST $(HW_SQ_FLAG) $(SH4ZAM_FLAG) $(OPT_CFLAGS) $(NDEBUG_FLAG)
+HW_CFLAGS    := $(ALL_CFLAGS) -DPLATFORM_DREAMCAST $(SH4ZAM_FLAG) $(OPT_CFLAGS) $(NDEBUG_FLAG)
 # Tests use assert() for validation: keep assertions enabled even though
 # the release library itself is compiled with -DNDEBUG.
 TEST_CFLAGS  := $(filter-out -DNDEBUG,$(HW_CFLAGS))

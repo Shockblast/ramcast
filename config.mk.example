@@ -19,8 +19,10 @@ INC_DIR   := include
 # must link -lsh4zam as well. Set to 'no' to drop the SH4ZAM dependency.
 USE_SH4ZAM := yes
 
-# Memory logging (lighter library if 'no')
-# When 'no', RAMCAST_LOG() becomes a no-op and the library has zero logging overhead
+# Base-library diagnostics (OOM / island fallback / guard warnings).
+# When 'no', RAMCAST_LOG() becomes a no-op and the library has zero logging
+# overhead. Leave it off for release builds; the debug companion always
+# compiles with logging enabled. This does not filter by log level.
 WITH_MEM_LOGGING := no
 
 # Internal universe size in KB (buffer headers + debug alloc tracker).
