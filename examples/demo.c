@@ -7,6 +7,18 @@
 #define printf tprintf
 #endif
 
+/* Application-defined tags for grouping islands and allocations. */
+enum {
+	TAG_WORLD = RC_TAG_USER_BASE + 1,
+	TAG_TEMPORARY,
+	TAG_SECRET,
+	TAG_ASSETS,
+	TAG_TEX_WALL,
+	TAG_MODEL_PLAYER,
+	TAG_SFX_JUMP,
+	TAG_STREAM,
+};
+
 int main(void) {
 #ifdef PLATFORM_DREAMCAST
 	screen_init();
@@ -17,8 +29,8 @@ int main(void) {
 	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(1) });
 
 	/* Islands */
-	mem_island_t world = Mem_CreateIsland("World", RAMCAST_MB(2), 10, ISL_STATIC);
-	Mem_CreateIsland("Temporary", RAMCAST_KB(512), 20, ISL_TRANSIENT);
+	mem_island_t world = Mem_CreateIsland("World", RAMCAST_MB(2), TAG_WORLD, ISL_STATIC);
+	Mem_CreateIsland("Temporary", RAMCAST_KB(512), TAG_TEMPORARY, ISL_TRANSIENT);
 	printf("Islands created.\n");
 
 	/* Island alloc + SQ zero */
@@ -40,21 +52,21 @@ int main(void) {
 	Mem_Free(bigger);
 
 	/* Tagged alloc + bulk erase */
-	void *secret = Mem_AllocTagged(256, 99);
+	void *secret = Mem_AllocTagged(256, TAG_SECRET);
 	memcpy(secret, "sensitive data", 14);
-	Mem_EraseTag(99);
+	Mem_EraseTag(TAG_SECRET);
 	printf("Tagged block: allocated, written, erased via SQ.\n");
 
 	/* Guard check */
 	Mem_CheckAllGuards();
 
 	/* --- Buffer API --- */
-	ramcast_island_t assets = Mem_CreateIsland("Assets", RAMCAST_MB(2), 100, ISL_STATIC);
+	ramcast_island_t assets = Mem_CreateIsland("Assets", RAMCAST_MB(2), TAG_ASSETS, ISL_STATIC);
 
 	/* STATIC buffers: island-backed, fixed-size */
-	ramcast_buffer_t tex = Mem_BufferCreate(assets, "wall_tex", RAMCAST_KB(512), 1001);
-	ramcast_buffer_t mdl = Mem_BufferCreate(assets, "player_mdl", RAMCAST_KB(256), 1002);
-	ramcast_buffer_t snd = Mem_BufferCreate(assets, "jump_sfx", RAMCAST_KB(64), 1003);
+	ramcast_buffer_t tex = Mem_BufferCreate(assets, "wall_tex", RAMCAST_KB(512), TAG_TEX_WALL);
+	ramcast_buffer_t mdl = Mem_BufferCreate(assets, "player_mdl", RAMCAST_KB(256), TAG_MODEL_PLAYER);
+	ramcast_buffer_t snd = Mem_BufferCreate(assets, "jump_sfx", RAMCAST_KB(64), TAG_SFX_JUMP);
 	printf("Buffers created: %s (%zuB), %s (%zuB), %s (%zuB)\n",
 		Mem_BufferName(tex), Mem_BufferSize(tex),
 		Mem_BufferName(mdl), Mem_BufferSize(mdl),
@@ -91,7 +103,7 @@ int main(void) {
 
 	/* DYNAMIC buffer on managed heap */
 	ramcast_buffer_t dyn = Mem_BufferCreateDynamic("stream_data",
-		RAMCAST_KB(32), RAMCAST_MB(1), 900);
+		RAMCAST_KB(32), RAMCAST_MB(1), TAG_STREAM);
 	printf("DYNAMIC buffer: %s, size=%zu, max=%s\n",
 		Mem_BufferName(dyn), Mem_BufferSize(dyn),
 		dyn->max_size ? mem_format_size(dyn->max_size) : "none");
