@@ -96,7 +96,7 @@ main(void)
 	assert(__wrap_realloc(r2, 0) == 0);
 
 	/* Island pointers: free is a safe no-op, realloc preserves + NULL. */
-	ramcast_island_t isl = Mem_CreateIsland("wrap_test", 4096, 4242, ISL_STATIC);
+	ramcast_island_t isl = Mem_CreateIsland("wrap_test", 4096, 4242, RAMCAST_ISL_STATIC);
 
 	assert(isl != 0);
 	void *ip = Mem_IslandAlloc(isl, 64);

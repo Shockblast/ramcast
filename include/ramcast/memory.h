@@ -90,7 +90,9 @@ int Mem_CheckGuards(ramcast_island_t island);
 int Mem_CheckAllGuards(void);
 
 /* === Island Lock Control === */
-
+/* Freezes an island: blocks allocation, high-end temps, release, clear,
+ * erase, destroy, fallback changes and STATIC buffer Create/Destroy/Resize.
+ * Queries, existing buffers, DYNAMIC buffers and region metadata still work. */
 void Mem_IslandLock(ramcast_island_t island);
 void Mem_IslandUnlock(ramcast_island_t island);
 
@@ -147,9 +149,5 @@ size_t Mem_RegionSize(ramcast_region_t region);
 const char *Mem_RegionName(ramcast_region_t region);
 ramcast_region_t Mem_RegionFirst(ramcast_island_t island);
 ramcast_region_t Mem_RegionNext(ramcast_region_t region);
-
-/* Backward-compatible aliases. */
-#define mem_region_t   ramcast_region_t
-#define Mem_RegionCreateTagged Mem_RegionCreate
 
 #endif /* RAMCAST_MEMORY_H */

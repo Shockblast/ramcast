@@ -29,7 +29,7 @@ void test_initialization() {
 
 void test_islands() {
 	printf("Testing Islands...\n");
-	mem_island_t island = Mem_CreateIsland("Test", 1024, 100, ISL_STATIC);
+	ramcast_island_t island = Mem_CreateIsland("Test", 1024, 100, RAMCAST_ISL_STATIC);
 	assert(island != NULL);
 	
 	void *ptr1 = Mem_IslandAlloc(island, 256);
@@ -78,7 +78,7 @@ void test_foreign_ptr() {
 	munmap(base, 8192);
 #endif
 	/* Island pointer: no per-block header, must be a clean 0/NULL. */
-	mem_island_t isl = Mem_CreateIsland("ForeignIsl", 4096, 300, ISL_STATIC);
+	ramcast_island_t isl = Mem_CreateIsland("ForeignIsl", 4096, 300, RAMCAST_ISL_STATIC);
 	void *ip = Mem_IslandAlloc(isl, 128);
 	assert(ip != NULL);
 	assert(Mem_BlockSize(ip) == 0);
@@ -113,7 +113,7 @@ void test_realloc_in_place() {
 
 void test_guards() {
 	printf("Testing Guards...\n");
-	mem_island_t island = Mem_CreateIsland("GuardTest", 1024, 200, ISL_STATIC);
+	ramcast_island_t island = Mem_CreateIsland("GuardTest", 1024, 200, RAMCAST_ISL_STATIC);
 	assert(Mem_CheckGuards(island) == 1);
 	
 	/* Manual corruption of start guard (middle of the guard zone) */

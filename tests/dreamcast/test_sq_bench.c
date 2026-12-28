@@ -37,7 +37,7 @@ void print_bar(double val, double max, const char *color) {
 
 void run_benchmark() {
 	/* Create a dedicated island for benchmarking to ensure we have space */
-	mem_island_t bench_island = Mem_CreateIsland("Bench", (CHUNK_SIZE * 2) + 1024, 999, ISL_STATIC);
+	ramcast_island_t bench_island = Mem_CreateIsland("Bench", (CHUNK_SIZE * 2) + 1024, 999, RAMCAST_ISL_STATIC);
 	
 	uint8_t *buffer = (uint8_t *)Mem_IslandAlloc(bench_island, CHUNK_SIZE);
 	

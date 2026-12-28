@@ -12,9 +12,9 @@ void test_island_contiguity() {
 	printf("Testing Sequential Island Contiguity...\n");
 	
 	/* Create several sequential islands */
-	mem_island_t i1 = Mem_CreateIsland("I1", 1024, 1, ISL_STATIC);
-	mem_island_t i2 = Mem_CreateIsland("I2", 1024, 2, ISL_STATIC);
-	mem_island_t i3 = Mem_CreateIsland("I3", 1024, 3, ISL_STATIC);
+	ramcast_island_t i1 = Mem_CreateIsland("I1", 1024, 1, RAMCAST_ISL_STATIC);
+	ramcast_island_t i2 = Mem_CreateIsland("I2", 1024, 2, RAMCAST_ISL_STATIC);
+	ramcast_island_t i3 = Mem_CreateIsland("I3", 1024, 3, RAMCAST_ISL_STATIC);
 	
 	assert(i1 != NULL && i2 != NULL && i3 != NULL);
 	
@@ -36,8 +36,8 @@ void test_adaptive_fallback() {
 	printf("Testing Adaptive Fallback...\n");
 	
 	/* Create a small primary island and a larger fallback */
-	mem_island_t primary = Mem_CreateIsland("Primary", 1024, 10, ISL_STATIC);
-	mem_island_t emergency = Mem_CreateIsland("Emergency", 4096, 20, ISL_STATIC);
+	ramcast_island_t primary = Mem_CreateIsland("Primary", 1024, 10, RAMCAST_ISL_STATIC);
+	ramcast_island_t emergency = Mem_CreateIsland("Emergency", 4096, 20, RAMCAST_ISL_STATIC);
 	
 	/* 1. Fill primary */
 	void *p1 = Mem_IslandAlloc(primary, 800);
@@ -58,7 +58,7 @@ void test_adaptive_fallback() {
 static void test_island_high_watermark() {
 	printf("Testing High-End Temporary Allocations...\n");
 
-	ramcast_island_t isl = Mem_CreateIsland("High", 4096, 40, ISL_STATIC);
+	ramcast_island_t isl = Mem_CreateIsland("High", 4096, 40, RAMCAST_ISL_STATIC);
 	assert(isl != NULL);
 	assert(isl->used == 0);
 	assert(isl->high == isl->size);
@@ -144,7 +144,7 @@ static void test_island_high_watermark() {
 void test_island_hardening() {
 	printf("Testing Island Hardening...\n");
 
-	mem_island_t isl = Mem_CreateIsland("Hard", 4096, 30, ISL_STATIC);
+	ramcast_island_t isl = Mem_CreateIsland("Hard", 4096, 30, RAMCAST_ISL_STATIC);
 	assert(isl != NULL);
 	assert(Mem_IslandAlloc(isl, 128) != NULL);
 
@@ -160,8 +160,8 @@ void test_island_hardening() {
 	assert(Mem_IslandAlloc(isl, (size_t)-1 - 16) == NULL);
 
 	/* Destroying the fallback target clears the link on the primary. */
-	mem_island_t fa = Mem_CreateIsland("FA", 1024, 31, ISL_STATIC);
-	mem_island_t fb = Mem_CreateIsland("FB", 1024, 32, ISL_STATIC);
+	ramcast_island_t fa = Mem_CreateIsland("FA", 1024, 31, RAMCAST_ISL_STATIC);
+	ramcast_island_t fb = Mem_CreateIsland("FB", 1024, 32, RAMCAST_ISL_STATIC);
 	assert(fa && fb);
 	Mem_SetFallback(fa, fb);
 	assert(fa->fallback == fb);
@@ -174,6 +174,20 @@ void test_island_hardening() {
 	assert(Mem_RegionFirst(isl) == r);
 	Mem_DestroyIsland(isl);
 	assert(Mem_RegionFirst(isl) == NULL);
+
+	/* Clear, Erase and Release also clear named regions. */
+	ramcast_island_t rc = Mem_CreateIsland("RegClear", RAMCAST_KB(64), 33,
+	                                       RAMCAST_ISL_STATIC);
+	assert(rc != NULL);
+	assert(Mem_RegionCreate(rc, "c", rc->base, 1024, 1) != NULL);
+	Mem_ClearIsland(rc);
+	assert(Mem_RegionFirst(rc) == NULL);
+	assert(Mem_RegionCreate(rc, "e", rc->base, 1024, 1) != NULL);
+	Mem_EraseIsland(rc);
+	assert(Mem_RegionFirst(rc) == NULL);
+	assert(Mem_RegionCreate(rc, "rl", rc->base, 1024, 1) != NULL);
+	assert(Mem_IslandRelease(rc, 0) == 0);
+	assert(Mem_RegionFirst(rc) == NULL);
 
 	printf("  ✓ Hardening checks passed\n");
 }

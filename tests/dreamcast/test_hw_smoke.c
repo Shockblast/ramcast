@@ -37,8 +37,8 @@ int main(void)
 	       (unsigned long)(ramcast_pool_total / 1024));
 
 	printf("S4: creating island...\n");
-	mem_island_t isl = Mem_CreateIsland("Smoke", RAMCAST_KB(64), 77,
-					    ISL_STATIC);
+	ramcast_island_t isl = Mem_CreateIsland("Smoke", RAMCAST_KB(64), 77,
+					    RAMCAST_ISL_STATIC);
 	if (!isl) {
 		printf("S4: island NULL -> FAIL\n");
 #ifdef PLATFORM_DREAMCAST

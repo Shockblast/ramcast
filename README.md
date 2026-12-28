@@ -171,7 +171,7 @@ int main(void) {
     if (found)
         Mem_BufferZero(found);
 
-    Mem_IslandLock(assets); /* block creation/destruction at runtime */
+    Mem_IslandLock(assets); /* freeze island: no more allocs/buffer changes */
 
     /* Mem_BufferCreateDynamic(name, initial_size, max_size, tag) */
     ramcast_buffer_t dyn = Mem_BufferCreateDynamic(

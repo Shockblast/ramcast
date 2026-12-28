@@ -51,10 +51,10 @@ void debug_crash_write(const char *trigger) {
 			debug_log_write(RC_DBG_INFO, __FILE__, __LINE__,
 			                "  %-16s  [%c] tag=%-5d used=%-10s cap=%-10s  base=%p",
 			                isl->name[0] ? isl->name : "NONAME",
-			                isl->type == ISL_STATIC ? 'S' : 'T',
+			                isl->type == RAMCAST_ISL_STATIC ? 'S' : 'T',
 			                isl->tag, used, cap, (void *)isl->base);
 
-			if (isl->strategy == MEM_STRATEGY_MANAGED
+			if (isl->strategy == RAMCAST_STRATEGY_MANAGED
 			    && isl->tag == RC_TAG_NONE) {
 				debug_log_raw("      (managed heap details below)\n");
 			}

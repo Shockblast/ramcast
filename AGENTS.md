@@ -116,8 +116,6 @@ docs/PORTING.md          → guide for porting to new platforms
 
 **User include:** only `#include <ramcast/ramcast.h>`. Internal headers must not be used directly.
 
-**Backward compat:** there are legacy aliases (`mem_island_t` → `ramcast_island_t`, `ISL_STATIC` → `RAMCAST_ISL_STATIC`, etc.). In new code, use the `ramcast_*` and `RC_*` names.
-
 **Auto-init:** managed and island allocation entry points call `Mem_Init(&(MemConfig){0})` automatically if the pool is not initialized.
 
 ## Architectural patterns
@@ -143,7 +141,7 @@ docs/PORTING.md          → guide for porting to new platforms
 - Every managed block has `RAMCAST_BLOCK_MAGIC` (0x4D454D42) and `RAMCAST_BLOCK_SENTINEL` (0xDEADBEEF)
 - Islands have header/end guards filled with `RAMCAST_GUARD_PATTERN` (0xDEADBEEF) by the **base library** (`audit.c` + `island.c`), independent of the debug companion
 - Canary: `RAMCAST_CANARY_VALUE` (0xDEADCAFE, 4 bytes) at the end of managed allocations/buffer data, only with the debug companion
-- `Mem_Check(label)` verifies magic, sentinel, canary and linkage; `Mem_VerifyCanaries(label)` returns the number of corrupt canaries
+- `Mem_Check(label)` verifies magic, sentinel, canary and linkage; `Mem_VerifyCanaries(label)` scans managed-heap blocks and valid STATIC buffer payloads and returns the number of corrupt canaries
 
 ### 5. Doubly-linked Free-list + First-fit
 - Managed heap uses a doubly-linked list
@@ -200,7 +198,7 @@ LDFLAGS += -lramcast_pc -pthread
 | Component | File | Flag | Description |
 |---|---|---|---|
 | **Logging** | `src/debug/log.c` | `RAMCAST_DBG_LOGGING` (0x08) | Levels `RC_DBG_NONE`→`RC_DBG_TRACE`, serial/file/callback output |
-| **Canary** | `src/debug/canary.c` | `RAMCAST_DBG_CANARY` (0x01) | Writes `0xDEADCAFE` at the end of managed allocations/buffer data; verifies on free + `Mem_DebugCheck` |
+| **Canary** | `src/debug/canary.c` | `RAMCAST_DBG_CANARY` (0x01) | Writes `0xDEADCAFE` at the end of managed allocations/buffer data; verified on free, `Mem_DebugCheck`, and global scans (`Mem_VerifyCanaries` covers managed blocks + STATIC buffers) |
 | **Fill patterns** | `src/debug/guard.c` | `RAMCAST_DBG_FILL` (0x02) | `0xCD` on alloc (detects uninitialized reads), `0xFA` on free (detects use-after-free) |
 | **Tracker** | `src/debug/track.c` | `RAMCAST_DBG_TRACK` (0x04) | Up to 8192-bucket hash table (shrinks to fit the Internal Island), records alloc/free/realloc with `__FILE__:__LINE__` for leak detection |
 | **Guard** | base: `src/audit.c` + `src/island.c`; debug: `src/debug/guard.c` | always in base library | Base writes/checks island guards; debug hook logs corrupt guards |
@@ -330,11 +328,11 @@ void Mem_IslandUnlock(ramcast_island_t island);
 - STATIC: header + data inline in the island (bump). POP-LAST: destroying the last buffer reclaims space
 - DYNAMIC: header in the Internal Island, data in the managed heap via `Mem_AllocTagged`
 - Epoch: each island has a counter. On Clear/Erase/Release, `epoch++` and inherited buffers are invalidated: accessors return NULL/0 and operations no-op until the slot is reused
-- `Mem_IslandLock` blocks Create, Destroy and Resize for STATIC buffers (DYNAMIC buffers are unaffected)
+- `Mem_IslandLock` freezes the island: blocks `Mem_IslandAlloc`/`Mem_IslandAllocHigh`/`Mem_IslandRelease`/`Mem_IslandHighRelease`/`Mem_ClearIsland`/`Mem_EraseIsland`/`Mem_DestroyIsland`/`Mem_SetFallback` and STATIC buffer Create/Destroy/Resize (DYNAMIC buffers and queries/region metadata are unaffected)
 
 **Island fields relevant to buffers:**
 - `buffer_mode` (0/1): set when the first buffer is created. If 1, the island holds buffers
-- `locked` (0/1): set by `Mem_IslandLock`; blocks Create/Destroy/Resize of STATIC buffers
+- `locked` (0/1): set by `Mem_IslandLock`; freezes island mutations (alloc/reset/destroy/buffer changes/fallback changes)
 - `epoch` (uint32_t): counter for invalidation on Clear/Erase/Release
 
 ## Named Regions (Reporting Metadata)
@@ -355,7 +353,7 @@ ramcast_region_t Mem_RegionFirst(ramcast_island_t island);
 ramcast_region_t Mem_RegionNext(ramcast_region_t region);
 ```
 
-Aliases: `mem_region_t`, `Mem_RegionCreateTagged` (= `Mem_RegionCreate`). Regions are cleared when their island is destroyed.
+Regions are cleared automatically by `Mem_ClearIsland`, `Mem_EraseIsland`, `Mem_IslandRelease` and `Mem_DestroyIsland`.
 
 ## Wrap Interceptors (optional, `libramcast_wrap_*`)
 
@@ -391,7 +389,6 @@ Used by:
 4. If it has a tagged variant, name it `Mem_*Tagged()`
 5. Document it in `docs/API.md`
 6. Add an `RC_*` alias if relevant in `include/ramcast/internal/types.h`
-7. Keep legacy backward-compat aliases if legacy naming exists
 
 ### Adding a new debug function
 
@@ -431,7 +428,7 @@ make test_pc BUILD=debug   # tests with debug symbols
 
 ### Verifying heap integrity
 
-Use `Mem_Check("checkpoint_name")` for a full integrity check (aborts on corruption). Or `Mem_VerifyCanaries("label")` for a canary scan without aborting (returns count of corrupt canaries).
+Use `Mem_Check("checkpoint_name")` for a full integrity check (aborts on corruption). Or `Mem_VerifyCanaries("label")` for a canary scan without aborting (returns count of corrupt canaries across managed-heap blocks and valid STATIC buffers).
 
 ### Working with the debug companion
 

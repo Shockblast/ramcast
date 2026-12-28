@@ -257,22 +257,49 @@ static void test_clear_invalidates_epoch(void)
 
 static void test_locked_island(void)
 {
-	TEST("Locked island blocks Create/Destroy");
+	TEST("Locked island freezes mutations");
 
 	ensure_heap();
 
 	ramcast_island_t isl = Mem_CreateIsland("TestIsland",
 		RAMCAST_MB(1), 100, RAMCAST_ISL_STATIC);
 	CHECK(isl != NULL, "CreateIsland failed");
+	ramcast_island_t other = Mem_CreateIsland("OtherIsland",
+		RAMCAST_KB(64), 101, RAMCAST_ISL_STATIC);
+	CHECK(other != NULL, "CreateIsland failed");
 
 	ramcast_buffer_t buf = Mem_BufferCreate(isl, "pre_lock", 64, 1);
 	CHECK(buf != NULL, "Create before lock should work");
+	size_t used_before = isl->used;
 
 	Mem_IslandLock(isl);
 	CHECK(isl->locked == 1, "Locked flag not set");
 
 	ramcast_buffer_t blocked = Mem_BufferCreate(isl, "post_lock", 64, 1);
 	CHECK(blocked == NULL, "Create should fail on locked island");
+	CHECK(Mem_IslandAlloc(isl, 64) == NULL,
+		"IslandAlloc should fail on locked island");
+	CHECK(Mem_IslandAllocHigh(isl, 64) == NULL,
+		"IslandAllocHigh should fail on locked island");
+	CHECK(Mem_IslandRelease(isl, 0) == -1,
+		"IslandRelease should fail on locked island");
+	CHECK(Mem_IslandHighRelease(isl, isl->size) == -1,
+		"IslandHighRelease should fail on locked island");
+	CHECK(Mem_BufferResize(buf, 32) == -1,
+		"Resize should fail on locked island");
+	Mem_SetFallback(isl, other);
+	CHECK(isl->fallback == NULL,
+		"SetFallback should be ignored on locked island");
+
+	Mem_ClearIsland(isl);
+	CHECK(isl->used == used_before,
+		"ClearIsland must be a no-op on locked island");
+	Mem_EraseIsland(isl);
+	CHECK(Mem_BufferData(buf) != NULL,
+		"EraseIsland must not invalidate buffers on locked island");
+	Mem_DestroyIsland(isl);
+	CHECK(isl->magic == RAMCAST_ISLAND_MAGIC,
+		"DestroyIsland must refuse locked island");
 
 	Mem_IslandUnlock(isl);
 	CHECK(isl->locked == 0, "Unlock didn't clear flag");

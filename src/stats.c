@@ -67,7 +67,7 @@ RAMCAST_ATTR_COLD void Mem_GetStats(MemStats *stats) {
 	while (curr) {
 		if (curr->magic != RAMCAST_ISLAND_MAGIC) break;
 		size_t used = curr->used + (curr->size - curr->high);
-		if (curr->strategy == MEM_STRATEGY_MANAGED && curr->tag == RC_TAG_NONE) {
+		if (curr->strategy == RAMCAST_STRATEGY_MANAGED && curr->tag == RC_TAG_NONE) {
 			used = 0;
 			ramcast_block_t *block = ramcast_fast_head;
 			while (block) {
@@ -164,11 +164,11 @@ RAMCAST_ATTR_COLD void Mem_Stats(FILE *out, int level) {
 	while (curr) {
 		if (curr->magic != RAMCAST_ISLAND_MAGIC) break;
 		size_t used = curr->used + (curr->size - curr->high);
-		if (curr->strategy == MEM_STRATEGY_MANAGED && curr->tag == RC_TAG_NONE)
+		if (curr->strategy == RAMCAST_STRATEGY_MANAGED && curr->tag == RC_TAG_NONE)
 			used = st.managed_used;
 		fprintf(out, "  %-16s [%c] Tag %-6d %-12s / %-12s\n",
 			   curr->name[0] ? curr->name : "NONAME",
-			   curr->type == ISL_STATIC ? 'S' : 'T',
+			   curr->type == RAMCAST_ISL_STATIC ? 'S' : 'T',
 			   curr->tag,
 			   ramcast_format_size(used),
 			   ramcast_format_size(curr->size));

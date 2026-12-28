@@ -232,7 +232,7 @@ RAMCAST_ATTR_MALLOC void *Mem_AllocTagged(size_t size, int tag) {
 			}
 			
 			/* Fallback to managed heap if island is full (if desired) */
-			RAMCAST_LOG("[RAMCAST WARN] Island %d full, falling back to Managed Heap.\n", tag);
+			RAMCAST_LOG("[RAMCAST WARN] Island %d unavailable (full or locked), falling back to Managed Heap.\n", tag);
 		}
 	}
 
@@ -605,6 +605,30 @@ RAMCAST_ATTR_COLD int Mem_VerifyCanaries(const char *label) {
 			}
 		}
 		block = block->next;
+	}
+
+	/* STATIC buffers live inside islands, not the managed heap. Scan the
+	 * valid ones so Mem_VerifyCanaries/Mem_DebugCanaryReport cover all
+	 * debug canaries, not just managed allocations. */
+	for (struct ramcast_island_s *isl = ramcast_island_head; isl; isl = isl->next) {
+		if (isl->magic != RAMCAST_ISLAND_MAGIC)
+			continue;
+		for (ramcast_buffer_t buf = isl->buffer_head; buf; buf = buf->next) {
+			if (buf->magic != RAMCAST_BUFFER_MAGIC ||
+			    buf->type != RAMCAST_BUF_STATIC ||
+			    buf->island != isl ||
+			    buf->epoch != isl->epoch ||
+			    buf->capacity < RAMCAST_CANARY_SIZE)
+				continue;
+			uint8_t *data = buf->data;
+			uint32_t canary = *(uint32_t *)(data + buf->capacity - RAMCAST_CANARY_SIZE);
+			if (canary != RAMCAST_CANARY_VALUE) {
+				RAMCAST_LOG("[%s] STATIC BUFFER CANARY DEAD at %p (island '%s', buffer '%s'). Found 0x%08X, Expected 0x%08X\n",
+					label, (void *)data, isl->name, buf->name,
+					(unsigned int)canary, (unsigned int)RAMCAST_CANARY_VALUE);
+				dead_count++;
+			}
+		}
 	}
 	RAMCAST_UNLOCK();
 	return dead_count;

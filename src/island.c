@@ -43,7 +43,7 @@ RAMCAST_ATTR_COLD ramcast_island_t Mem_CreateIsland(const char *name, size_t siz
 	island->used = 0;
 	island->high = size;
 	island->tag = tag;
-	island->strategy = MEM_STRATEGY_LINEAR;
+	island->strategy = RAMCAST_STRATEGY_LINEAR;
 	island->type = type;
 	island->magic = RAMCAST_ISLAND_MAGIC;
 	island->epoch = 1;
@@ -80,6 +80,11 @@ RAMCAST_ATTR_COLD ramcast_island_t Mem_CreateIsland(const char *name, size_t siz
 RAMCAST_ATTR_HOT void *Mem_IslandAlloc(ramcast_island_t island, size_t size) {
 	RAMCAST_LOCK();
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC)) {
+		RAMCAST_UNLOCK();
+		return NULL;
+	}
+	if (RAMCAST_UNLIKELY(island->locked)) {
+		RAMCAST_LOG("[RAMCAST WARN] Mem_IslandAlloc: island '%s' is locked\n", island->name);
 		RAMCAST_UNLOCK();
 		return NULL;
 	}
@@ -149,6 +154,12 @@ void Mem_SetFallback(ramcast_island_t primary, ramcast_island_t fallback) {
 		RAMCAST_UNLOCK();
 		return;
 	}
+	if (primary->locked) {
+		RAMCAST_LOG("[RAMCAST WARN] Mem_SetFallback: island '%s' is locked; ignored.\n",
+		            primary->name);
+		RAMCAST_UNLOCK();
+		return;
+	}
 	if (fallback == primary) {
 		RAMCAST_LOG("[RAMCAST WARN] Mem_SetFallback: self-fallback on '%s' ignored.\n", primary->name);
 		RAMCAST_UNLOCK();
@@ -186,6 +197,11 @@ RAMCAST_ATTR_HOT void Mem_ClearIsland(ramcast_island_t island) {
 		RAMCAST_UNLOCK();
 		return;
 	}
+	if (RAMCAST_UNLIKELY(island->locked)) {
+		RAMCAST_LOG("[RAMCAST WARN] Mem_ClearIsland: island '%s' is locked\n", island->name);
+		RAMCAST_UNLOCK();
+		return;
+	}
 
 	/* Verify guards before clearing (safety check) */
 	if (!ramcast_check_guards((uint32_t *)(island->base - RAMCAST_ISLAND_GUARD_SIZE), RAMCAST_ISLAND_GUARD_SIZE / 4) ||
@@ -202,15 +218,13 @@ RAMCAST_ATTR_HOT void Mem_ClearIsland(ramcast_island_t island) {
 	island->high = island->size;
 	island->buffer_head = NULL;
 	island->buffer_tail = NULL;
+	Mem_RegionClear(island);
 	RAMCAST_UNLOCK();
 }
 
 
 RAMCAST_ATTR_HOT void Mem_EraseIsland(ramcast_island_t island) {
 	if (RAMCAST_UNLIKELY(!island || island->magic != RAMCAST_ISLAND_MAGIC)) return;
-
-	/* Verify guards before erasing */
-	Mem_CheckGuards(island);
 
 	/* Do not hold RAMCAST_LOCK across the long SQ wipe (would freeze
 	 * interrupts/audio on Dreamcast). Snapshot the range, wipe, then
@@ -220,9 +234,17 @@ RAMCAST_ATTR_HOT void Mem_EraseIsland(ramcast_island_t island) {
 		RAMCAST_UNLOCK();
 		return;
 	}
+	if (RAMCAST_UNLIKELY(island->locked)) {
+		RAMCAST_LOG("[RAMCAST WARN] Mem_EraseIsland: island '%s' is locked\n", island->name);
+		RAMCAST_UNLOCK();
+		return;
+	}
 	uint8_t *base = island->base;
 	size_t size = island->size;
 	RAMCAST_UNLOCK();
+
+	/* Verify guards before erasing */
+	Mem_CheckGuards(island);
 
 	Mem_ZeroSQ(base, size);
 
@@ -234,6 +256,7 @@ RAMCAST_ATTR_HOT void Mem_EraseIsland(ramcast_island_t island) {
 		island->high = island->size;
 		island->buffer_head = NULL;
 		island->buffer_tail = NULL;
+		Mem_RegionClear(island);
 	}
 	RAMCAST_UNLOCK();
 }
@@ -246,11 +269,17 @@ void Mem_DestroyIsland(ramcast_island_t island) {
 		RAMCAST_UNLOCK();
 		return;
 	}
+	if (island->locked) {
+		RAMCAST_LOG("[RAMCAST WARN] Mem_DestroyIsland: island '%s' is locked; refusing.\n",
+		            island->name);
+		RAMCAST_UNLOCK();
+		return;
+	}
 
 	/* The System island backs the managed heap (ramcast_fast_head).
 	 * Destroying it would leave the heap pointing into reusable
 	 * pool memory. Managed islands are for the allocator's lifetime. */
-	if (island->strategy == MEM_STRATEGY_MANAGED) {
+	if (island->strategy == RAMCAST_STRATEGY_MANAGED) {
 		RAMCAST_LOG("[RAMCAST ERROR] Mem_DestroyIsland: '%s' is the managed-heap island; refusing.\n",
 		            island->name);
 		RAMCAST_UNLOCK();
@@ -369,6 +398,7 @@ RAMCAST_ATTR_HOT void *Mem_IslandAllocHigh(ramcast_island_t island, size_t size)
 
 	RAMCAST_LOCK();
 	if (RAMCAST_UNLIKELY(island->magic != RAMCAST_ISLAND_MAGIC ||
+	                     island->locked ||
 	                     island->used > island->high ||
 	                     size > island->high - island->used)) {
 		RAMCAST_UNLOCK();
@@ -385,6 +415,7 @@ RAMCAST_ATTR_HOT int Mem_IslandHighRelease(ramcast_island_t island, size_t mark)
 		return -1;
 	RAMCAST_LOCK();
 	if (RAMCAST_UNLIKELY(island->magic != RAMCAST_ISLAND_MAGIC ||
+	                     island->locked ||
 	                     mark > island->size ||
 	                     mark < island->used ||
 	                     mark < island->high ||
@@ -411,6 +442,7 @@ RAMCAST_ATTR_HOT int Mem_IslandRelease(ramcast_island_t island, size_t mark) {
 		return -1;
 	RAMCAST_LOCK();
 	if (RAMCAST_UNLIKELY(island->magic != RAMCAST_ISLAND_MAGIC ||
+	                     island->locked ||
 	                     mark > island->high ||
 	                     (mark & (RAMCAST_CACHE_LINE - 1)) != 0)) {
 		RAMCAST_UNLOCK();
@@ -427,6 +459,7 @@ RAMCAST_ATTR_HOT int Mem_IslandRelease(ramcast_island_t island, size_t mark) {
 	island->buffer_tail = NULL;
 	if (island->used == 0)
 		island->buffer_mode = 0;
+	Mem_RegionClear(island);
 	RAMCAST_UNLOCK();
 	return 0;
 }

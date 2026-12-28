@@ -11,10 +11,6 @@ Public headers:
 #include <ramcast/wrap.h>      /* optional --wrap interceptors */
 ```
 
-Legacy aliases such as `mem_island_t`, `ISL_STATIC`, `ISL_TRANSIENT` and
-`Mem_RegionCreateTagged` still work; new code should use the `ramcast_*` /
-`RAMCAST_*` names.
-
 Quick type/tag reference:
 
 - `ramcast_island_t`, `ramcast_buffer_t`, `ramcast_region_t` (opaque handles)
@@ -128,14 +124,14 @@ tail). Returns 0 for island/foreign/freed pointers.
 Bulk teardown by tag. Both ignore `RC_TAG_NONE`.
 
 - `Mem_FreeTag(tag)`: clears every island with this tag (bump memory is
-  reclaimed instantly; buffer handles become stale via the island epoch)
-  and frees all managed-heap blocks with this tag (including fallback
-  allocations from full islands).
+  reclaimed instantly; buffer/region metadata is cleared; locked islands
+  are left untouched) and frees all managed-heap blocks with this tag
+  (including fallback allocations from full islands).
 - `Mem_EraseTag(tag)`: same selection, but wipes memory first: islands with
-  this tag are wiped via `Mem_EraseIsland` (Store Queue zero on Dreamcast),
-  and managed blocks are zeroed via `Mem_ZeroSQ` in batches before being
-  freed. The wipe runs outside the allocator lock on Dreamcast so it does
-  not stall interrupts/audio.
+  this tag are wiped via `Mem_EraseIsland` (Store Queue zero on Dreamcast;
+  locked islands are left untouched), and managed blocks are zeroed via
+  `Mem_ZeroSQ` in batches before being freed. The wipe runs outside the
+  allocator lock on Dreamcast so it does not stall interrupts/audio.
 
 ### Ownership queries
 
@@ -164,10 +160,10 @@ it before `Mem_Init` auto-initializes the pool.
 ### `void *Mem_IslandAlloc(ramcast_island_t island, size_t size)`
 
 O(1) bump allocation, 32-byte aligned. Blocks cannot be freed individually;
-reset the whole island instead. Respects `used <= high <= size`: if the
-request does not fit (including space reserved by high-end temporaries) it
-tries the island's fallback chain (`Mem_SetFallback`) and otherwise returns
-NULL.
+reset the whole island instead. Returns NULL on invalid or locked islands.
+Respects `used <= high <= size`: if the request does not fit (including
+space reserved by high-end temporaries) it tries the island's fallback
+chain (`Mem_SetFallback`) and otherwise returns NULL.
 
 ### `size_t Mem_IslandMark(ramcast_island_t island)` / `int Mem_IslandRelease(ramcast_island_t island, size_t mark)`
 
@@ -178,9 +174,10 @@ Mark/release for low scoped allocations.
 - `Mem_IslandRelease` sets `used = mark`. `mark` must be 32-byte aligned and
   `<= island->high` (never overlaps active high-end temporaries); growing
   past `used` is allowed up to `high` but exposes uninitialized memory
-  (caller owns zeroing). Returns 0 on success, -1 on invalid arguments.
-  The epoch advances and the island's buffer list is cleared, so all STATIC
-  buffer handles become invalid. If `mark == 0`, `buffer_mode` is reset.
+  (caller owns zeroing). Returns 0 on success, -1 on invalid arguments or a
+  locked island. The epoch advances, the island's buffer list is cleared
+  (all STATIC buffer handles become invalid) and named regions are removed.
+  If `mark == 0`, `buffer_mode` is reset.
 
 ### High-end temporaries
 
@@ -199,15 +196,15 @@ Mem_IslandHighRelease(island, mark); /* restores upper range */
   (starts at `island->size`, decreases as high-end temporaries allocate), or
   0 for invalid island.
 - `void *Mem_IslandAllocHigh(island, size)` — allocates 32-byte aligned
-  `size` bytes by lowering `high`. Returns NULL if invalid, overflows, or
-  the gap between `used` and `high` is insufficient. Does not use fallback
-  islands. Does not touch `used`, `epoch`, buffers or regions.
+  `size` bytes by lowering `high`. Returns NULL if invalid, locked,
+  overflows, or the gap between `used` and `high` is insufficient. Does not
+  use fallback islands. Does not touch `used`, `epoch`, buffers or regions.
 - `int Mem_IslandHighRelease(island, mark)` — restores `high` to a mark from
   `Mem_IslandHighMark` (LIFO/nested marks). Requires `mark` 32-byte aligned,
   `<= island->size`, `>= island->used` and `>= island->high`. Returns 0 on
-  success, -1 on failure. When the debug fill flag is active, the released
-  range is filled with `0xDD`. Does not touch `used`, epoch, buffers or
-  regions.
+  success, -1 on failure or a locked island. When the debug fill flag is
+  active, the released range is filled with `0xDD`. Does not touch `used`,
+  epoch, buffers or regions.
 
 `Mem_ClearIsland`/`Mem_EraseIsland` reset both `used` and `high = size`.
 Statistics count high-end temporaries as used (`used + (size - high)`).
@@ -215,28 +212,30 @@ Statistics count high-end temporaries as used (`used + (size - high)`).
 ### `void Mem_ClearIsland(ramcast_island_t island)` / `void Mem_EraseIsland(ramcast_island_t island)`
 
 Resets an island in O(1): `used = 0`, `high = size`, increments `epoch`
-(invalidating STATIC buffer handles) and clears the buffer list.
+(invalidating STATIC buffer handles), clears the buffer list and removes
+the island's named regions.
 
 - `Mem_ClearIsland` does not wipe memory.
 - `Mem_EraseIsland` first wipes the whole data range with `Mem_ZeroSQ`
   (Store Queue on Dreamcast, memset on Linux), then resets it. On Dreamcast
   the wipe runs without holding the allocator lock.
-- Neither clears named regions (regions are cleared by `Mem_DestroyIsland`).
+- Both are no-ops on a locked island.
 
 ### `void Mem_SetFallback(ramcast_island_t primary, ramcast_island_t fallback)`
 
 Links a fallback island used by `Mem_IslandAlloc` (and `Mem_AllocAdaptive`)
 when `primary` is full. Pass `NULL` to clear. Self-fallback and cycles are
-rejected with a warning.
+rejected with a warning; changes to a locked `primary` are ignored.
 
 ### `void Mem_DestroyIsland(ramcast_island_t island)`
 
 Unlinks the island, clears its named regions, and clears fallback links in
 other islands that point to it. Its buffer handles become invalid (island
-magic is cleared). The managed-heap `"System"` island cannot be destroyed.
-Sequential pool space is reclaimed only when this island is the most
-recently carved one (the bump floor can only rewind); otherwise its carved
-bytes stay reserved for the allocator's lifetime.
+magic is cleared). The managed-heap `"System"` island cannot be destroyed,
+and a locked island is refused. Sequential pool space is reclaimed only
+when this island is the most recently carved one (the bump floor can only
+rewind); otherwise its carved bytes stay reserved for the allocator's
+lifetime.
 
 ### `ramcast_island_t Mem_FindIsland(const char *name)`
 
@@ -245,10 +244,15 @@ anchor named regions over heap allocations). Returns NULL if not found.
 
 ### `void Mem_IslandLock(ramcast_island_t island)` / `void Mem_IslandUnlock(ramcast_island_t island)`
 
-Lock/unlock blocks **STATIC buffer Create, Destroy and Resize** on that
-island. Existing buffers remain usable; DYNAMIC buffers are unaffected.
-Raw `Mem_IslandAlloc`/`Mem_ClearIsland` and high-end temporaries are not
-blocked by the lock.
+Locks the island against structural mutation: `Mem_IslandAlloc`,
+`Mem_IslandAllocHigh`, `Mem_IslandRelease`, `Mem_IslandHighRelease`,
+`Mem_ClearIsland`, `Mem_EraseIsland`, `Mem_DestroyIsland`, `Mem_SetFallback`
+(primary) and STATIC buffer Create/Destroy/Resize are rejected or no-op
+while locked. `Mem_AllocTagged`/`Mem_AllocAdaptive` treat a locked tag island
+as unavailable (the former falls back to the managed heap). Existing buffers
+and queries remain usable, DYNAMIC buffers are unaffected, and region
+reporting metadata can still be created/updated. `Mem_IslandUnlock` clears
+the lock.
 
 ## Named Buffers (Buffer API)
 
@@ -358,7 +362,8 @@ runtime.
   `ramcast_region_t Mem_RegionNext(ramcast_region_t region)` — iterate
   regions; `Next` keeps iterating regions of the same island.
 
-Aliases: `mem_region_t`, `Mem_RegionCreateTagged`.
+Regions are also cleared automatically by `Mem_ClearIsland`,
+`Mem_EraseIsland`, `Mem_IslandRelease` and `Mem_DestroyIsland`.
 
 ## Linker `--wrap` Interceptors (`libramcast_wrap_*`)
 
@@ -530,10 +535,10 @@ aborts (`RAMCAST_ERROR(1)`).
 
 ### `int Mem_VerifyCanaries(const char *label)`
 
-Scans un-freed managed-heap blocks for dead canaries and returns the count
-of corrupt ones. Requires the debug companion's canary flag; with the base
-library it always returns 0. (STATIC buffer canaries are additionally
-verified on buffer destroy.)
+Scans un-freed managed-heap blocks and valid STATIC buffer payloads for
+dead canaries and returns the count of corrupt ones. Requires the debug
+companion's canary flag; with the base library it always returns 0.
+(STATIC buffer canaries are also verified on buffer destroy.)
 
 ## Debug Companion (`libramcast_debug`)
 
@@ -604,7 +609,8 @@ Uses an internal table sized to the Internal Island (up to 8192 entries at
 
 ### `void Mem_DebugCanaryReport(void)`
 
-Scans managed-heap blocks for dead canaries and logs a summary.
+Scans managed-heap blocks and valid STATIC buffer payloads for dead
+canaries and logs a summary.
 
 ### `void Mem_DebugCrashDump(void)`
 

@@ -29,8 +29,8 @@ int main(void) {
 	Mem_Init(&(MemConfig){ .heap_size = RAMCAST_MB(1) });
 
 	/* Islands */
-	mem_island_t world = Mem_CreateIsland("World", RAMCAST_MB(2), TAG_WORLD, ISL_STATIC);
-	Mem_CreateIsland("Temporary", RAMCAST_KB(512), TAG_TEMPORARY, ISL_TRANSIENT);
+	ramcast_island_t world = Mem_CreateIsland("World", RAMCAST_MB(2), TAG_WORLD, RAMCAST_ISL_STATIC);
+	Mem_CreateIsland("Temporary", RAMCAST_KB(512), TAG_TEMPORARY, RAMCAST_ISL_TRANSIENT);
 	printf("Islands created.\n");
 
 	/* Island alloc + SQ zero */
@@ -61,7 +61,7 @@ int main(void) {
 	Mem_CheckAllGuards();
 
 	/* --- Buffer API --- */
-	ramcast_island_t assets = Mem_CreateIsland("Assets", RAMCAST_MB(2), TAG_ASSETS, ISL_STATIC);
+	ramcast_island_t assets = Mem_CreateIsland("Assets", RAMCAST_MB(2), TAG_ASSETS, RAMCAST_ISL_STATIC);
 
 	/* STATIC buffers: island-backed, fixed-size */
 	ramcast_buffer_t tex = Mem_BufferCreate(assets, "wall_tex", RAMCAST_KB(512), TAG_TEX_WALL);
@@ -97,7 +97,7 @@ int main(void) {
 	Mem_BufferResize(snd, RAMCAST_KB(128));
 	printf("Resized last buffer to %zu bytes.\n", Mem_BufferSize(snd));
 
-	/* Lock island to prevent accidental creation */
+	/* Lock island to freeze it against further mutations */
 	Mem_IslandLock(assets);
 	printf("Assets island locked.\n");
 

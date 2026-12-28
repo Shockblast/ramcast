@@ -226,9 +226,9 @@ int main(void) {
         while(1);
     }
 
-    mem_island_t hunk = Mem_CreateIsland("HunkSim",
+    ramcast_island_t hunk = Mem_CreateIsland("HunkSim",
                                           HUNK_POOL_MB * 1048576,
-                                          99, ISL_TRANSIENT);
+                                          99, RAMCAST_ISL_TRANSIENT);
     if (!hunk) {
         printf("ERROR: Could not create Hunk island!\n");
         while(1);

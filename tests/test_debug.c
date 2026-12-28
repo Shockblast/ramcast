@@ -80,7 +80,7 @@ static int test_canary_overflow_detection(void) {
  * DYNAMIC) is legal use and must not trip the canary on destroy. The
  * canary belongs outside the user payload. */
 static int test_buffer_canary_full_write(void) {
-	ramcast_island_t isl = Mem_CreateIsland("CanaryBuf", 64 * 1024, 43, ISL_STATIC);
+	ramcast_island_t isl = Mem_CreateIsland("CanaryBuf", 64 * 1024, 43, RAMCAST_ISL_STATIC);
 	assert(isl != NULL);
 
 	ramcast_buffer_t sbuf = Mem_BufferCreate(isl, "static100", 100, 1);
@@ -99,7 +99,7 @@ static int test_buffer_canary_full_write(void) {
  * capacity. Destroying it must verify the relocated canary, not the old
  * payload bytes. */
 static int test_buffer_static_resize_canary(void) {
-	ramcast_island_t isl = Mem_CreateIsland("ResizeCanary", 64 * 1024, 45, ISL_STATIC);
+	ramcast_island_t isl = Mem_CreateIsland("ResizeCanary", 64 * 1024, 45, RAMCAST_ISL_STATIC);
 	assert(isl != NULL);
 
 	ramcast_buffer_t buf = Mem_BufferCreate(isl, "grow", 64, 11);
@@ -119,6 +119,33 @@ static int test_buffer_static_resize_canary(void) {
 	assert(Mem_BufferSize(cap) == usable);
 	memset(Mem_BufferData(cap), 0x6B, usable);
 	Mem_BufferDestroy(cap); /* must not panic */
+	return 1;
+}
+
+/* STATIC buffer canaries must be covered by the global canary scan, not
+ * only verified when the buffer is destroyed. */
+static int test_static_buffer_canary_scan(void) {
+	ramcast_island_t isl = Mem_CreateIsland("StaticCanary", 16 * 1024, 44, RAMCAST_ISL_STATIC);
+	assert(isl != NULL);
+
+	ramcast_buffer_t buf = Mem_BufferCreate(isl, "static_buf", 100, 1);
+	assert(buf != NULL);
+
+	uint8_t *data = Mem_BufferData(buf);
+	size_t capacity = Mem_BufferCapacity(buf);
+	assert(capacity >= 100);
+	memset(data, 0x5A, capacity);
+	assert(Mem_VerifyCanaries("static_canary_ok") == 0);
+
+	uint32_t bad = 0;
+	memcpy(data + capacity, &bad, sizeof(bad)); /* canary lives past usable capacity */
+	assert(Mem_VerifyCanaries("static_canary_dead") == 1);
+
+	uint32_t canary = RAMCAST_CANARY_VALUE;
+	memcpy(data + capacity, &canary, sizeof(canary));
+	assert(Mem_VerifyCanaries("static_canary_restored") == 0);
+
+	Mem_BufferDestroy(buf);
 	return 1;
 }
 
@@ -230,7 +257,7 @@ static int test_dynamic_tracker_single(void) {
 }
 
 static int test_guard_verification(void) {
-	ramcast_island_t isl = Mem_CreateIsland("GuardedZone", 64 * 1024, 42, ISL_STATIC);
+	ramcast_island_t isl = Mem_CreateIsland("GuardedZone", 64 * 1024, 42, RAMCAST_ISL_STATIC);
 	assert(isl != NULL);
 
 	void *a1 = Mem_IslandAlloc(isl, 1024);
@@ -347,6 +374,8 @@ int main(void) {
 	assert(test_buffer_canary_full_write());
 	RAMCAST_LOG("   PASSED\n");
 	assert(test_buffer_static_resize_canary());
+	RAMCAST_LOG("   PASSED\n");
+	assert(test_static_buffer_canary_scan());
 	RAMCAST_LOG("   PASSED\n");
 	assert(test_realloc_in_place_debug());
 	RAMCAST_LOG("   PASSED\n");

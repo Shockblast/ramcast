@@ -33,19 +33,11 @@ typedef enum {
 
 typedef struct ramcast_island_s *ramcast_island_t;
 
-/* Backward-compatible aliases (public API) */
-typedef ramcast_strategy_t mem_strategy_t;
-typedef ramcast_type_t     mem_type_t;
-typedef ramcast_island_t   mem_island_t;
-
+/* Short public aliases */
 #define RC_TAG_NONE          RAMCAST_TAG_NONE
 #define RC_TAG_SYSTEM        RAMCAST_TAG_SYSTEM
 #define RC_TAG_ENTITIES      RAMCAST_TAG_ENTITIES
 #define RC_TAG_USER_BASE     RAMCAST_TAG_USER_BASE
-#define MEM_STRATEGY_MANAGED RAMCAST_STRATEGY_MANAGED
-#define MEM_STRATEGY_LINEAR  RAMCAST_STRATEGY_LINEAR
-#define ISL_STATIC           RAMCAST_ISL_STATIC
-#define ISL_TRANSIENT        RAMCAST_ISL_TRANSIENT
 
 typedef struct ramcast_block_s {
 	size_t size;

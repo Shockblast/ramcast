@@ -87,9 +87,9 @@ static void init_managed_heap(size_t size) {
 
 	if (size == 0) size = RAMCAST_DEFAULT_SYSTEM_HEAP_SIZE;
 
-	ramcast_island_t sys = Mem_CreateIsland("System", size, RC_TAG_NONE, ISL_STATIC);
+	ramcast_island_t sys = Mem_CreateIsland("System", size, RC_TAG_NONE, RAMCAST_ISL_STATIC);
 	if (RAMCAST_LIKELY(sys)) {
-		sys->strategy = MEM_STRATEGY_MANAGED;
+		sys->strategy = RAMCAST_STRATEGY_MANAGED;
 
 		ramcast_fast_head = (ramcast_block_t *)sys->base;
 		ramcast_managed_heap_end = (uint8_t *)ramcast_fast_head + sys->size;
