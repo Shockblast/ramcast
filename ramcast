@@ -288,9 +288,10 @@ shift || true
 
 MAKE_OPTS=""
 INTERNAL_KB_REQ=""
+DEBUG_BUILD=0
 while [[ $# -gt 0 ]]; do
 	case "$1" in
-		--debug)     MAKE_OPTS="$MAKE_OPTS DEBUG=yes"; shift ;;
+		--debug)     MAKE_OPTS="$MAKE_OPTS BUILD=debug"; DEBUG_BUILD=1; shift ;;
 		--verbose)   MAKE_OPTS="$MAKE_OPTS VERBOSE=1"; shift ;;
 		--internal-kb)
 			if ! [[ "${2:-}" =~ ^[0-9]+$ ]]; then
@@ -322,34 +323,49 @@ case "$CMD" in
 		;;
 esac
 
-# A different INTERNAL_KB changes codegen but not file mtimes, so make
-# alone would report "nothing to be done" and keep the stale lib. When
-# the flag is given (or defaulted above), drop the affected
-# objects/libs up front (shared mount, works for host and container
-# builds alike).
-if [ -n "$INTERNAL_KB_REQ" ]; then
+# A different INTERNAL_KB or BUILD changes flags/codegen but not file
+# mtimes, so make alone would report "nothing to be done" and keep the
+# stale lib. When either is given (or defaulted above), drop the
+# affected objects/libs up front (shared mount, works for host and
+# container builds alike).
+if [ -n "$INTERNAL_KB_REQ" ] || [ "$DEBUG_BUILD" = "1" ]; then
+	reason=""
+	[ -n "$INTERNAL_KB_REQ" ] && reason="INTERNAL_KB=$INTERNAL_KB_REQ"
+	[ "$DEBUG_BUILD" = "1" ] && reason="${reason:+$reason, }BUILD=debug"
+
+	force_dc=0; force_pc=0; force_pc32=0
 	case "$CMD" in
-		lib|dc|test|example|all|install|install-dreamcast)
-			print_info "INTERNAL_KB=$INTERNAL_KB_REQ: forcing DC rebuild..."
-			rm -rf "$SCRIPT_DIR/build/hw" \
-				"$SCRIPT_DIR/lib/libramcast_dc.a" \
-				"$SCRIPT_DIR/lib/libramcast_debug_dc.a"
-			;;
-		pc|debug-test-pc)
-			print_info "INTERNAL_KB=$INTERNAL_KB_REQ: forcing PC rebuild..."
-			rm -rf "$SCRIPT_DIR/build/pc" \
-				"$SCRIPT_DIR/lib/libramcast_pc.a" \
-				"$SCRIPT_DIR/lib/libramcast_debug_pc.a" \
-				"$SCRIPT_DIR/lib/libramcast_wrap_pc.a"
-			;;
-		pc32|debug-test-pc32)
-			print_info "INTERNAL_KB=$INTERNAL_KB_REQ: forcing PC32 rebuild..."
-			rm -rf "$SCRIPT_DIR/build/pc32" \
-				"$SCRIPT_DIR/lib/libramcast_pc32.a" \
-				"$SCRIPT_DIR/lib/libramcast_debug_pc32.a" \
-				"$SCRIPT_DIR/lib/libramcast_wrap_pc32.a"
-			;;
+		lib|dc|test|example|install|install-dreamcast)
+			force_dc=1 ;;
+		pc|debug-test-pc|test-pc|demo-pc|install-linux)
+			force_pc=1 ;;
+		pc32|debug-test-pc32|test-pc32|demo-pc32|install-linux32)
+			force_pc32=1 ;;
+		all)
+			force_dc=1; force_pc=1 ;;
 	esac
+
+	if [ "$force_dc" = "1" ]; then
+		print_info "$reason: forcing DC rebuild..."
+		rm -rf "$SCRIPT_DIR/build/hw" \
+			"$SCRIPT_DIR/lib/libramcast_dc.a" \
+			"$SCRIPT_DIR/lib/libramcast_debug_dc.a" \
+			"$SCRIPT_DIR/lib/libramcast_wrap_dc.a"
+	fi
+	if [ "$force_pc" = "1" ]; then
+		print_info "$reason: forcing PC rebuild..."
+		rm -rf "$SCRIPT_DIR/build/pc" \
+			"$SCRIPT_DIR/lib/libramcast_pc.a" \
+			"$SCRIPT_DIR/lib/libramcast_debug_pc.a" \
+			"$SCRIPT_DIR/lib/libramcast_wrap_pc.a"
+	fi
+	if [ "$force_pc32" = "1" ]; then
+		print_info "$reason: forcing PC32 rebuild..."
+		rm -rf "$SCRIPT_DIR/build/pc32" \
+			"$SCRIPT_DIR/lib/libramcast_pc32.a" \
+			"$SCRIPT_DIR/lib/libramcast_debug_pc32.a" \
+			"$SCRIPT_DIR/lib/libramcast_wrap_pc32.a"
+	fi
 fi
 
 case "$CMD" in
